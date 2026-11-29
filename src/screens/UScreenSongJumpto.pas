@@ -248,8 +248,9 @@ begin
   SetLength(fFilterChips, 0);
   if Q = '' then
   begin
-    fTagNames := ['Browse genres', 'Hits (80+)', 'Popular (60+)', 'All popularity'];
-    fFilterChips := ['#Genre_', '#Popularity_Hits', '#Popularity_Popular', '#Popularity_All'];
+    // longq (operator 2026-11-29 "the popularity filter fucks up the search, hide it"): genres only.
+    fTagNames := ['Browse genres'];
+    fFilterChips := ['#Genre_'];
   end
   else if Pos('#genre_', LowerCase(Q)) = 1 then
   begin
