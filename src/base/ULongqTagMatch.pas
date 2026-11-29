@@ -28,6 +28,11 @@ function LqTagPrefixMatch(const Tag, Query: UTF8String): boolean;
 function LqTagEqual(const A, B: UTF8String): boolean;
 { the chip text for a picked tag: '#' + tag with spaces as '_' }
 function LqTagChip(const Tag: UTF8String): UTF8String;
+{ Friendly text for one search word that is a chip: '#Genre_Hip-hop' -> 'Genre: Hip-hop', '#Some_Tag' -> 'Some Tag';
+  popularity chips return '' (hidden until named); a word that is not a chip comes back unchanged }
+function LqChipLabel(const Word: UTF8String): UTF8String;
+{ a whole search string with every chip replaced by its friendly label (words joined by single spaces) }
+function LqQueryLabel(const Query: UTF8String): UTF8String;
 { Word (lower-cased search word) against a song's tag list: '#chip' = exact tag, else prefix match }
 function LqWordMatchesTags(const Word: UTF8String; const Tags: TLqTagArray): boolean;
 
@@ -119,6 +124,53 @@ end;
 function LqTagChip(const Tag: UTF8String): UTF8String;
 begin
   Result := '#' + StringReplace(Trim(Tag), ' ', '_', [rfReplaceAll]);
+end;
+
+function LqChipLabel(const Word: UTF8String): UTF8String;
+var
+  Body: UTF8String;
+begin
+  Result := Word;
+  if (Word = '') or (Word[1] <> '#') then
+    Exit;
+  Body := StringReplace(Copy(Word, 2, MaxInt), '_', ' ', [rfReplaceAll]);
+  if LowerCase(Copy(Body, 1, 10)) = 'popularity' then
+    Result := ''
+  else if LowerCase(Copy(Body, 1, 6)) = 'genre ' then
+    Result := 'Genre: ' + Copy(Body, 7, MaxInt)
+  else
+    Result := Body;
+end;
+
+function LqQueryLabel(const Query: UTF8String): UTF8String;
+var
+  Rest, W, L: UTF8String;
+  P: integer;
+begin
+  Result := '';
+  Rest := Query;
+  while Rest <> '' do
+  begin
+    P := Pos(' ', Rest);
+    if P = 0 then
+    begin
+      W := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      W := Copy(Rest, 1, P - 1);
+      Rest := Copy(Rest, P + 1, MaxInt);
+    end;
+    if W = '' then
+      Continue;
+    L := LqChipLabel(W);
+    if L = '' then
+      Continue;
+    if Result <> '' then
+      Result := Result + ' ';
+    Result := Result + L;
+  end;
 end;
 
 function LqWordMatchesTags(const Word: UTF8String; const Tags: TLqTagArray): boolean;

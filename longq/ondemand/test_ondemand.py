@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""No-network regression tests for ondemand.py. Run: python3 longq/ondemand/test_ondemand.py"""
+import re, sys, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ondemand as od
+
+LRC = "\n".join(f"[00:{10 + 4 * i:02d}.00] Line number {i} goes here" for i in range(8)) + "\n[00:50.00] \n[00:52.00] ♪\n"
+
+
+class T(unittest.TestCase):
+    def test_parse_skips_blank_and_symbol_lines(self):
+        self.assertEqual(len(od.parse_lrc(LRC)), 8)
+
+    def test_chart_is_valid_and_freestyle_only(self):
+        txt = od.build_chart("A", "T", LRC, 80.0, "a.mp3", "a [CO].jpg")
+        lines = txt.splitlines()
+        self.assertEqual(lines[-1], "E")
+        prev = -1
+        for ln in lines:
+            if ln[:2] == "F ":
+                _, s, d, p, _t = ln.split(" ", 4)
+                self.assertGreaterEqual(int(s), prev); self.assertGreaterEqual(int(d), 1); prev = int(s) + int(d)
+            elif ln[:2] == "- ":
+                self.assertGreaterEqual(int(ln.split()[1]), prev - 1)
+        self.assertFalse(any(l[:2] in (": ", "* ", "R ", "G ") for l in lines), "scored notes must not appear")
+        self.assertIn("#BPM:300", txt); self.assertIn("#GAP:10000", txt)
+        self.assertEqual(sum(l[:2] == "F " for l in lines), 8 * 5)
+
+    def test_words_keep_leading_space_except_line_start(self):
+        txt = od.build_chart("A", "T", LRC, 80.0, "a.mp3", "a [CO].jpg")
+        self.assertIn(" 0 Line\n", txt); self.assertIn(" 0  number\n", txt)
+
+    def test_hard_slur_masked_other_swears_kept(self):
+        lrc = LRC.replace("goes here", "fuck that nigga", 1)
+        txt = od.build_chart("A", "T", lrc, 80.0, "a.mp3", "a [CO].jpg")
+        self.assertIn("fuck", txt); self.assertNotIn("nigga", txt)   # operator 11-09 slur mask, 11-29 no other censoring
+
+    def test_too_few_lines_rejected(self):
+        with self.assertRaises(ValueError):
+            od.build_chart("A", "T", "[00:01.00] one\n[00:03.00] two", 30.0, "a", "b")
+
+    def test_clean_title(self):
+        self.assertEqual(od.clean_title("Bruno Mars", "Bruno Mars - Locked Out Of Heaven"), "Locked Out Of Heaven")
+        self.assertEqual(od.clean_title("Bruno Mars", "Just The Way You Are"), "Just The Way You Are")
+
+    def test_pick_candidate(self):
+        rs = [dict(artistName="Bruno Mars", trackName="Locked Out Of Heaven (Live)", duration=230, syncedLyrics="x"),
+              dict(artistName="Other", trackName="Locked Out Of Heaven", duration=230, syncedLyrics="x"),
+              dict(artistName="Bruno Mars", trackName="Locked Out Of Heaven", duration=233, syncedLyrics="x", id=7)]
+        self.assertEqual(od.pick_candidate("bruno mars locked out of heaven", rs)["id"], 7)
+        self.assertIsNone(od.pick_candidate("bruno mars grenade", rs))
+        self.assertIsNone(od.pick_candidate("bruno mars locked out of heaven", [dict(rs[2], syncedLyrics="")]))
+
+    def test_pick_video_prefers_duration_and_official(self):
+        rows = [("a", "300", "Random", "Song"), ("b", "232", "Random", "Song"), ("c", "233", "Bruno Mars - Topic", "Song"),
+                ("d", "233", "X", "Song (Live)")]
+        self.assertEqual(od.pick_video(rows, "Bruno Mars", 233), "c")
+        self.assertIsNone(od.pick_video([("a", "300", "x", "y")], "Bruno Mars", 233))
+
+    def test_request_id_stable(self):
+        self.assertEqual(od.req_id("Bruno  Mars - Grenade"), od.req_id("bruno mars grenade"))
+
+    def test_retry_only_failed_and_newer_request(self):
+        self.assertTrue(od.is_pending(None, 5))
+        self.assertFalse(od.is_pending(["i", "ready", "q", "", "10"], 99))
+        self.assertFalse(od.is_pending(["i", "working", "q", "", "10"], 99))
+        self.assertTrue(od.is_pending(["i", "failed", "q", "x", "10"], 11))
+        self.assertFalse(od.is_pending(["i", "failed", "q", "x", "10"], 10))
+
+    def test_progress_json_and_state_row(self):
+        import json, tempfile
+        d = Path(tempfile.mkdtemp())
+        od.OD, od.STATE = d, d / "state.tsv"
+        rows = {}
+        pr = od.Progress(rows, "abc", "q one", "A - B")
+        pr.update("lyrics", 0.5, force=True)
+        j = json.loads((d / "abc.json").read_text())
+        self.assertEqual((j["status"], j["step"], j["pct"]), ("working", "lyrics", 74))
+        row = od.STATE.read_text().split("\t")
+        self.assertEqual(len(row), 8); self.assertEqual(row[5], "lyrics")
+        od.set_state(rows, "abc", "failed", "q one", "no synced lyrics\tfound", "lyrics", 74, 0)
+        self.assertEqual(json.loads((d / "abc.json").read_text())["error"], "no synced lyrics found")
+        self.assertEqual(len(od.read_state()["abc"]), 8)
+
+    def test_suggestions_groups_and_versions(self):
+        rs = [dict(artistName="Frank Ocean", trackName="Nights", duration=307.4, syncedLyrics="x"),
+              dict(artistName="Frank Ocean", trackName="Frank Ocean - Nights", duration=470, syncedLyrics="x"),
+              dict(artistName="Frank Ocean", trackName="Nights (Live)", duration=300, syncedLyrics="x"),
+              dict(artistName="Frank Ocean", trackName="Ivy", duration=249, syncedLyrics=None),
+              dict(artistName="Frank Ocean", trackName="Pyramids", duration=591, syncedLyrics="x"),
+              dict(artistName="Other", trackName="Nights Remix", duration=200, syncedLyrics="x")]
+        got = od.suggestions("frank ocean", rs)
+        self.assertEqual([(a, t, g, l) for a, t, _, g, l in got],
+                         [("Frank Ocean", "Nights", "A", ""), ("Frank Ocean", "Pyramids", "A", ""), ("Frank Ocean", "Nights", "A", "live"),
+                          ("Other", "Nights Remix", "M", "remix")])  # M rows only appear when A+T hold fewer than 4
+        self.assertEqual(got[0][2], 307)   # duplicate record (470 s) collapsed into the first one
+
+    def test_suggestions_title_query_lists_artists(self):
+        rs = [dict(artistName="Frank Ocean", trackName="Pyramids", duration=591, syncedLyrics="x"),
+              dict(artistName="Cleopatra", trackName="Pyramids", duration=200, syncedLyrics="x"),
+              dict(artistName="Ice Spice", trackName="Pyramids", duration=180, syncedLyrics="x")]
+        got = od.suggestions("pyramids", rs)
+        self.assertEqual({g for *_, g, _l in got}, {"T"})
+        self.assertEqual({a for a, *_ in got}, {"Frank Ocean", "Cleopatra", "Ice Spice"})
+
+    def test_suggestions_both_artist_and_title_blocks(self):
+        rs = [dict(artistName="Frank Ocean", trackName="Nights", duration=307, syncedLyrics="x"),
+              dict(artistName="Kaash Paige", trackName="Frank Ocean", duration=165, syncedLyrics="x"),
+              dict(artistName="Someone", trackName="Frank Ocean", duration=170, syncedLyrics="x")]
+        got = od.suggestions("frank ocean", rs)
+        self.assertEqual([g for *_, g, _l in got][:1], ["A"])
+        self.assertIn("T", [g for *_, g, _l in got])
+
+    def test_write_suggest_format(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        od.OD, od.SUGGEST = d, d / "suggest.tsv"
+        od.write_suggest("frank  ocean", [("Frank Ocean", "Nights", 307, "A", "")])
+        l = od.SUGGEST.read_text().splitlines()
+        self.assertTrue(l[0].startswith("#") and l[0].endswith("\tfrank ocean"))
+        self.assertEqual(l[1], "Frank Ocean\tNights\t307\tA\t")
+        od.write_suggest("x", error="boom")
+        self.assertEqual(od.SUGGEST.read_text().splitlines()[1], "!boom")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

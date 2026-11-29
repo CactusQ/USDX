@@ -69,3 +69,19 @@ The promoted app writes diagnostics to `~/Library/Logs/UltraStarDeluxe2026.2.0/E
 For the hidden score transition regression, set `LONGQ_AUTOTEST_SCORE_TRANSITION=1` and run `longq/selftest.sh <song dir>`.
 Set `LONGQ_AUTOTEST_LIVE_THEME=1` to use scratch copies of the promoted installation's theme and language overrides.
 Set `SHOTS` to a directory to keep captures and test logs. Each run uses its own log directory.
+
+## On-demand songs (2026-11-29)
+
+Search a song the library lacks and the song search lists downloadable matches; Enter queues one. A quick
+lyrics-only chart (mp3 + synced lyrics + cover, no pitch scoring) is built into `songs/_QUICK_LYRICS/<Artist - Title> (quick)/`
+in about 30-60 s and appears in the open song list without a restart.
+
+- Worker: `longq/ondemand/ondemand.py` (LaunchAgent `com.longnguyen.usdx-ondemand`, plist in the same folder, WatchPaths on
+  requests.tsv). Files in `~/.local/share/usdx_ai/ondemand`: `requests.tsv`, `suggest.tsv`, `state.tsv`, `<id>.json`.
+- Game side: `src/base/ULongqOnDemand.pas` (pure file protocol, tested by `longq/odtest`), `src/base/ULongqOdGame.pas`
+  (per-frame poll, live add, toast, progress), `UScreenSongJumpto` (download submenu), `TScreenSong.LongqAddSongLive`,
+  `TSongs.LongqAddSong`.
+- Tests: `python3 longq/ondemand/test_ondemand.py`; `longq/odtest` (fpc, see its header).
+- Keys: type a name in the search (F3 / search key); wait ~1 s; Down selects "Download: N songs", Right/Enter opens the
+  list, Up/Down + Enter requests, Left/Esc goes back. The "Downloads" section shows progress bars.
+- The game never does network I/O: it spawns `ondemand.py --suggest` detached and polls the files.

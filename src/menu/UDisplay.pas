@@ -178,7 +178,8 @@ uses
   UTime,
   ULanguage,
   UPathUtils,
-  ULongqAutotest
+  ULongqAutotest,
+  ULongqOdGame
   {$IFDEF MSWINDOWS}
   ,Windows
   {$ENDIF}
@@ -369,6 +370,7 @@ begin
         FadeEnabled := false;
 
       eDraw.CallHookChain(false);
+      LqOdGameFrame; // longq: on-demand songs (poll, live add, toast, progress)
     end
     else
     begin

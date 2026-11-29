@@ -114,6 +114,11 @@ type
     destructor  Destroy(); override;
 
     procedure LoadSongList;     // load all songs
+    { longq (operator 2026-11-29, on-demand songs): parse ONE chart into SongList without a rescan.
+      False when the chart is already listed (same file) or does not parse. Main thread only; the caller
+      then runs CatSongs.Refresh and re-syncs the song screen (TScreenSong.LongqAddSongLive). }
+    function LongqAddSong(const TxtFile: UTF8String): boolean;
+    function LongqHasSong(const TxtFile: UTF8String): boolean;
   procedure FindFilesByExtension(const Dir: IPath; const Ext: IPath; Recursive: Boolean; var Files: TPathDynArray);
     procedure Sort(Order: TSortingType);
     property  Processing: boolean read fProcessing;
@@ -467,6 +472,40 @@ begin
     Log.LogError('AnalyseFile failed for "' + FilePath.ToNative + '".');
     FreeAndNil(Song);
   end;
+end;
+
+function TSongs.LongqHasSong(const TxtFile: UTF8String): boolean;
+var
+  I: integer;
+  S: TSong;
+  Native: UTF8String;
+begin
+  Result := false;
+  if SongList = nil then
+    Exit;
+  Native := Path(TxtFile).ToNative;
+  for I := 0 to SongList.Count - 1 do
+  begin
+    S := TSong(SongList[I]);
+    if (S.Path <> nil) and (S.FileName <> nil) and (S.Path.Append(S.FileName).ToNative = Native) then
+      Exit(true);
+  end;
+end;
+
+function TSongs.LongqAddSong(const TxtFile: UTF8String): boolean;
+var
+  FilePath: IPath;
+  Before: integer;
+begin
+  Result := false;
+  if (SongList = nil) or fProcessing then
+    Exit;
+  FilePath := Path(TxtFile);
+  if (not FilePath.IsFile) or LongqHasSong(TxtFile) then
+    Exit;
+  Before := SongList.Count;
+  LoadSongFromFile(FilePath);
+  Result := SongList.Count > Before;
 end;
 
 procedure TSongs.UpdateDiscoveryProgress(SongsFound: integer; Force: boolean = false);

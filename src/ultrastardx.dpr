@@ -207,6 +207,8 @@ uses
   ULongqSeekMath    in 'base\ULongqSeekMath.pas',
   ULongqReadingLayout in 'base\ULongqReadingLayout.pas',
   ULongqTagMatch    in 'base\ULongqTagMatch.pas',
+  ULongqOnDemand    in 'base\ULongqOnDemand.pas',
+  ULongqOdGame      in 'base\ULongqOdGame.pas',
   UEditorLyrics     in 'base\UEditorLyrics.pas',
   USkins            in 'base\USkins.pas',
   UThemes           in 'base\UThemes.pas',

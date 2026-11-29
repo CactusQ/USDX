@@ -259,6 +259,9 @@ type
 
       procedure GenerateThumbnails();
       procedure SyncCoversToSongs();
+      { longq (operator 2026-11-29): list one more song without a rescan or restart (on-demand requests).
+        Parses the chart, re-sorts the list, grows the cover buttons by the new entries and keeps the selection. }
+      function LongqAddSongLive(const TxtFile: UTF8String): boolean;
       procedure OnShow; override;
       procedure OnShowFinish; override;
       procedure OnHide; override;
@@ -2235,6 +2238,46 @@ begin
     Button[B].Texture := CatSongs.Song[B].CoverTex.Clone();
     Button[B].Selected := False;
   end;
+end;
+
+function TScreenSong.LongqAddSongLive(const TxtFile: UTF8String): boolean;
+var
+  Sel: TSong;
+  I, Old: integer;
+  WasSearch: boolean;
+begin
+  Result := false;
+  // the list must exist (buttons are built once at start-up) and be in the one-button-per-entry state
+  if (Length(Button) = 0) or (Length(CatSongs.Song) = 0) or (Length(Button) <> Length(CatSongs.Song)) or (ButtonPos <> Length(Button)) then
+    Exit;
+  Sel := nil;
+  if (Interaction >= 0) and (Interaction <= High(CatSongs.Song)) then
+    Sel := CatSongs.Song[Interaction];
+  WasSearch := CatSongs.CatNumShow = -2; // Refresh resets the search filter: re-apply it below
+  if not Songs.LongqAddSong(TxtFile) then
+    Exit;
+  CatSongs.Refresh; // re-sorts and regroups; with Tabs off every entry is visible again
+  Old := Length(Button);
+  if Length(CatSongs.Song) > Old then
+  begin
+    SetLength(Button, Length(CatSongs.Song)); // AddButton fills the preallocated slots from ButtonPos on
+    for I := Old to High(CatSongs.Song) do
+      AddButton(300 + I*250, 140, 200, 200, PATH_NONE, TEXTURE_TYPE_PLAIN, Theme.Song.Cover.Reflections);
+  end;
+  SyncCoversToSongs; // every button shows the cover of the song now at its index
+  if WasSearch or ScreenSongJumpto.Visible then
+    ScreenSongJumpto.LongqRefilter;
+  Interaction := 0;
+  if Sel <> nil then
+    for I := 0 to High(CatSongs.Song) do
+      if CatSongs.Song[I] = Sel then
+      begin
+        Interaction := I;
+        Break;
+      end;
+  FixSelected;
+  SetScrollRefresh;
+  Result := true;
 end;
 
 { called when song flows movement stops at a song }
