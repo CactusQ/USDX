@@ -392,6 +392,13 @@ begin
     if UpFor(HighScoresSince, 500) then
     begin
       Shot('high_scores');
+      with Theme.HighScores do
+        if Pos('SING_TOP_5_CHARTS', UpperCase(TextTitle.Text + TextWhereAmI.Text +
+            TextContinue.Text + TextNavigate.Text)) > 0 then
+        begin
+          AutotestLog('CHECK post-score labels FAIL: untranslated legacy key');
+          Halt(4);
+        end;
       Display.ParseInput(SDLK_RETURN, 0, true);
     end;
   end

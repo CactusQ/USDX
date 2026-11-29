@@ -2377,6 +2377,12 @@ var
       Result := 'HighScores' + CurrentSuffix;
   end;
 
+  procedure ReplaceLegacyLabel(var LabelText: TThemeText; const LegacyKey, CurrentKey: string);
+  begin
+    if SameText(LabelText.Text, LegacyKey) then
+      LabelText.Text := Language.Translate(CurrentKey);
+  end;
+
 begin
   // Finding 11508: the 2026.2.0 theme and skin use Top5 section names and Top5BG.
   Legacy := not SectionExists('HighScoresBackground', Enabled) and
@@ -2398,6 +2404,13 @@ begin
   ThemeLoadText(HighScores.RowNameText,         Section('RowNameText', 'TextName1'));
   ThemeLoadText(HighScores.RowScoreText,        Section('RowScoreText', 'TextScore1'));
   ThemeLoadText(HighScores.RowDateText,         Section('RowDateText', 'TextDate1'));
+  if Legacy then
+  begin
+    ReplaceLegacyLabel(HighScores.TextTitle, 'SING_TOP_5_CHARTS', 'SING_HIGH_SCORES_TITLE');
+    ReplaceLegacyLabel(HighScores.TextWhereAmI, 'SING_TOP_5_CHARTS_WHEREAMI', 'SING_HIGH_SCORES_WHEREAMI');
+    ReplaceLegacyLabel(HighScores.TextContinue, 'SING_TOP_5_CHARTS_CONTINUE', 'SING_HIGH_SCORES_CONTINUE');
+    ReplaceLegacyLabel(HighScores.TextNavigate, 'SING_TOP_5_CHARTS_SWITCH_DIFFICULTY', 'SING_HIGH_SCORES_NAVIGATE');
+  end;
 end;
 
 procedure TTheme.ThemeLoadText(var ThemeText: TThemeText; const Name: string);
