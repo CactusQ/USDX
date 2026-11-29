@@ -304,6 +304,8 @@ begin
   if enabled then StartTextInput else StopTextInput;
 end;
 
+procedure KfxPollGameVolume; forward;
+
 procedure MainLoop;
 var
   Delay:            integer;
