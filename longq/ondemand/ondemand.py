@@ -597,6 +597,13 @@ def build_song(query, dest_root, timings=None, prog=None):
         dest_root.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(final, ignore_errors=True)
         stage.rename(final)
+        try:   # loudness row for the in-game normaliser (read-only on the audio, operator 2026-11-29); never fails a build
+            import loudness_scan
+            rows = loudness_scan.load()
+            loudness_scan.scan_file(final / f"{base}.mp3", rows)
+            loudness_scan.save(rows)
+        except Exception as e:
+            print("loudness scan skipped:", e, flush=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     timings["total"] = round(time.time() - t_all, 1)

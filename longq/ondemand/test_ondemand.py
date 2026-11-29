@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """No-network regression tests for ondemand.py. Run: python3 longq/ondemand/test_ondemand.py"""
-import re, sys, unittest
+import os, re, sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ondemand as od
@@ -221,3 +221,26 @@ class UsdxStateTests(unittest.TestCase):
     def test_pausable_runs(self):
         import usdx_state as u
         self.assertEqual(u.run_pausable(["true"], timeout=20), 0)
+
+
+class LoudnessScanTests(unittest.TestCase):
+    def test_parse(self):
+        import loudness_scan as ls
+        txt = "  Integrated loudness:\n    I:         -11.8 LUFS\n    Threshold: -22.0 LUFS\n  True peak:\n    Peak:       -0.4 dBFS\n"
+        self.assertEqual(ls.parse_ebur128(txt), (-11.8, -0.4))
+        self.assertIsNone(ls.parse_ebur128("I: -inf LUFS\nPeak: -inf dBFS"))
+        self.assertIsNone(ls.parse_ebur128("nothing"))
+
+    def test_scan_file_and_cache(self):
+        import loudness_scan as ls, tempfile, subprocess, shutil
+        if not shutil.which("ffmpeg"):
+            self.skipTest("no ffmpeg")
+        with tempfile.TemporaryDirectory() as d:
+            mp3 = os.path.join(d, "t.mp3")
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=2", mp3], check=True)
+            ls.TABLE = Path(d) / "l.tsv"
+            rows = {}
+            self.assertEqual(ls.scan_file(mp3, rows), "measured")
+            self.assertEqual(ls.scan_file(mp3, rows), "same")
+            ls.save(rows)
+            self.assertIn(mp3, ls.load())
