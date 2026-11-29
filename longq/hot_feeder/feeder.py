@@ -242,19 +242,30 @@ def build_one(pick, folder):
         raise ValueError("30 GiB disk floor")
     status = aiq.Status(folder, pick.artist, pick.title)
     aiq.YTARGS = ["--ignore-config", "--socket-timeout", "12", "--retries", "1", "--extractor-retries", "1"]
+    # Reuse the installed native runtime. The 11-14 USDX caveat records
+    # Rosetta hangs in the default yt-dlp/Deno command chain.
+    deno = aiq.VPY.with_name("deno")
+    if deno.is_file():
+        aiq.YTARGS.extend(["--js-runtimes", f"deno:{deno}"])
+    yt_package = AI / "audit1115/ytdlp_pkg"
+    yt_command = [str(aiq.VPY), "-m", "yt_dlp"] if (yt_package / "yt_dlp/__main__.py").is_file() else ["yt-dlp"]
     queue_shell = aiq.sh
 
     def public_queue_shell(args, **kwargs):
-        # Keep the queue's official-video matching logic, but supply public yt-dlp
-        # flags to the downstream video downloader before it imports its defaults.
         entry = str(aiq.PRIO / "video.py")
-        if entry in args:
-            args = [*args[:args.index(entry)], "-c",
+        if args[0] == "yt-dlp" and yt_command[0] != "yt-dlp":
+            args = [*yt_command, *args[1:]]
+            kwargs["env"] = {**os.environ, "PYTHONPATH": str(yt_package)}
+        elif entry in args:
+            # Supply public flags before the video downloader imports its defaults.
+            env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, (GROWTH / "bin", yt_package)))}
+            at = args.index(entry)
+            args = [*args[:at], "-c",
                     "import common, json, runpy, sys; "
                     "common.YTARGS = json.loads(sys.argv.pop(1)); "
                     "runpy.run_path(sys.argv.pop(1), run_name='__main__')",
-                    json.dumps(aiq.YTARGS), entry, *args[args.index(entry) + 1:]]
-            kwargs["env"] = {**os.environ, "PYTHONPATH": str(GROWTH / "bin")}
+                    json.dumps(aiq.YTARGS), entry, *args[at + 1:]]
+            kwargs["env"] = env
         return queue_shell(args, **kwargs)
 
     aiq.sh = public_queue_shell
