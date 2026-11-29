@@ -327,6 +327,7 @@ begin
 
       // keyboard/mouse/joystick events
       CheckEvents;
+      KfxPollGameVolume;
 
       // display
       Done := not Display.Draw;
@@ -383,6 +384,35 @@ begin
     Display.Fade := 0;
     Display.NextScreenWithCheck := nil;
     Display.CheckOK := true;
+  end;
+end;
+
+
+{ longq (operator 2026-11-29): the Karaoke FX panel sets the game volume. It writes 0..100 to
+  ~/Music/LiveVocal/karaokefx.gamevol; we pick up changes every 250 ms. }
+var
+  KfxNextCheck: cardinal = 0;
+  KfxLastAge: longint = -1;
+procedure KfxPollGameVolume;
+var
+  Path: string;
+  Age: longint;
+  F: TextFile;
+  V: integer;
+begin
+  if SDL_GetTicks < KfxNextCheck then Exit;
+  KfxNextCheck := SDL_GetTicks + 250;
+  Path := GetEnvironmentVariable('HOME') + '/Music/LiveVocal/karaokefx.gamevol';
+  Age := FileAge(Path);
+  if (Age = -1) or (Age = KfxLastAge) then Exit;
+  KfxLastAge := Age;
+  try
+    AssignFile(F, Path); Reset(F);
+    try ReadLn(F, V); finally CloseFile(F); end;
+    if V < 0 then V := 0; if V > 100 then V := 100;
+    Ini.AudioVolume := V;
+    SetAudioVolumePercent(V);
+  except
   end;
 end;
 
