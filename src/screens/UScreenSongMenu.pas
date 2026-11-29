@@ -122,6 +122,9 @@ begin
   begin // key down
     if (CurMenu = SM_Playlist_New) and (Interaction=1) then
     begin
+      if PressedKey = SDLK_H then
+        Exit; // SDL_TEXTINPUT delivers the letter separately.
+
       // check normal keys
       if IsAlphaNumericChar(CharCode) or
          (CharCode in [Ord(' '), Ord('-'), Ord('_'), Ord('!'),
@@ -168,10 +171,10 @@ begin
           Visible := false;
         end;
 
-      SDLK_TAB, SDLK_H: // longq: H = help too (operator 2026-11-11)
+      SDLK_TAB, SDLK_H:
         begin
           Help.SetHelpID(ID);
-          ScreenPopupHelp.ShowPopup();
+          ScreenPopupHelp.ShowFromKey(PressedKey);
         end;
 
       SDLK_RETURN:

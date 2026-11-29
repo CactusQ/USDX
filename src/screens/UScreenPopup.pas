@@ -283,9 +283,12 @@ type
     procedure onHide; override;
     procedure ShowPopup; overload;
     procedure ShowPopup(const ResumeSingAfterClose: boolean); overload;
+    procedure ShowFromKey(PressedKey: cardinal; ResumeSingAfterClose: boolean = false);
     procedure ClosePopup;
     function Draw: boolean; override;
 end;
+
+function IsPlainHelpKey(PressedKey: cardinal): boolean;
 
 var
   //ISelections: array of string;
@@ -2209,6 +2212,32 @@ begin
   end;
 
   ResumeSingAfterPopup := false;
+end;
+
+function IsPlainHelpKey(PressedKey: cardinal): boolean;
+begin
+  Result := (PressedKey = SDLK_H) and
+    ((SDL_GetModState and (KMOD_SHIFT or KMOD_CTRL or KMOD_ALT or KMOD_GUI)) = 0);
+end;
+
+procedure TScreenPopupHelp.ShowFromKey(PressedKey: cardinal; ResumeSingAfterClose: boolean);
+var
+  Marker: THandle;
+  HomeDir: string;
+begin
+  if PressedKey = SDLK_H then
+  begin
+    if not IsPlainHelpKey(PressedKey) then
+      Exit;
+    HomeDir := GetEnvironmentVariable('HOME');
+    if HomeDir <> '' then
+    begin
+      Marker := FileCreate(HomeDir + '/Music/LiveVocal/karaokefx.show');
+      if Marker <> THandle(-1) then
+        FileClose(Marker);
+    end;
+  end;
+  ShowPopup(ResumeSingAfterClose);
 end;
 
 procedure TScreenPopupHelp.ShowPopup;

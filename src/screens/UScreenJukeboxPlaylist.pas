@@ -108,9 +108,9 @@ begin
           FadeTo(@ScreenMain);
         end;
 
-      SDLK_TAB:
+      SDLK_TAB, SDLK_H:
         begin
-          ScreenPopupHelp.ShowPopup();
+          ScreenPopupHelp.ShowFromKey(PressedKey);
         end;
 
       SDLK_RETURN:

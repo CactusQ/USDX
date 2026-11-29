@@ -239,6 +239,7 @@ uses
   UParty,
   UPathUtils,
   USong,
+  UScreenPopup,
   UUnicodeUtils,
   UWebcam,
   UWebSDK,
@@ -573,12 +574,12 @@ begin
           ScreenSing.Settings.OscilloscopeVisible := (ScreenSing.Settings.NotesVisible[0]);
           Exit;
         end
-        else if (SDL_ModState and (KMOD_LCTRL + KMOD_RCTRL + KMOD_LALT + KMOD_RALT + KMOD_LSHIFT + KMOD_RSHIFT)) = 0 then
-        begin // longq: plain H = help popup, same as TAB (operator 2026-11-11)
+        else if IsPlainHelpKey(PressedKey) then
+        begin
           ResumeAfterHelp := not Paused;
           if ResumeAfterHelp then
             Pause;
-          ScreenPopupHelp.ShowPopup(ResumeAfterHelp);
+          ScreenPopupHelp.ShowFromKey(PressedKey, ResumeAfterHelp);
         end;
       end;
     end;

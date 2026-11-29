@@ -394,6 +394,13 @@ begin
     Result.Subs[K].text := AEntry.Subs[K].text;
   end;
 
+  K := Length(Result.Subs);
+  SetLength(Result.Subs, K + 1);
+  Result.Subs[K].title := Language.Translate('HELP_KARAOKE_FX_TITLE');
+  SetLength(Result.Subs[K].text, 9);
+  for I := 0 to High(Result.Subs[K].text) do
+    Result.Subs[K].text[I] := Language.Translate('HELP_KARAOKE_FX_' + IntToStr(I + 1));
+
   Result.Title := AEntry.Title;
   Result.Description := AEntry.Description;
 end;

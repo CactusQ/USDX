@@ -601,6 +601,7 @@ begin
       SDLK_F: SetFreestyleNote(SDL_ModState);
       SDLK_Z: Undo(SDL_ModState);
       SDLK_ESCAPE: LeaveScope(SDL_ModState);
+      SDLK_H: ScreenPopupHelp.ShowFromKey(PressedKey);
       SDLK_TAB: ShowPopupHelp(SDL_ModState);
       SDLK_BACKQUOTE: IncreaseNoteLength(SDL_ModState);
       SDLK_EQUALS, // for keyboards which produce the EQUALS symbol without SHIFT modifier

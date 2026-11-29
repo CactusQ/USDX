@@ -1266,10 +1266,10 @@ begin
 
         end;
 
-      SDLK_TAB, SDLK_H: // longq: H = help too (operator 2026-11-11)
+      SDLK_TAB, SDLK_H:
         begin
           Help.SetHelpID(ID);
-          ScreenPopupHelp.ShowPopup();
+          ScreenPopupHelp.ShowFromKey(PressedKey);
         end;
 
       SDLK_RETURN:

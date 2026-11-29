@@ -408,6 +408,9 @@ begin
           {$ENDIF}
         end;
 
+      SDLK_H:
+        ScreenPopupHelp.ShowFromKey(PressedKey);
+
       SDLK_TAB:
         begin
           if (SDL_ModState = KMOD_LCTRL) then // toggle channels

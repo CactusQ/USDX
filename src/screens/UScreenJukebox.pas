@@ -1677,6 +1677,10 @@ begin
             Pause;
         end;
 
+        SDLK_H:
+          if not (FindSongList and SongListVisible) then
+            ScreenPopupHelp.ShowFromKey(PressedKey);
+
         SDLK_TAB:
         begin
           if (SDL_ModState = KMOD_LCTRL) then // change visualization preset

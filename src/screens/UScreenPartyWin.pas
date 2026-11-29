@@ -103,9 +103,9 @@ begin
           AudioPlayback.PlaySound(SoundLib.Start);
           FadeTo(@ScreenMain);
         end;
-      SDLK_TAB:
+      SDLK_TAB, SDLK_H:
         begin
-          ScreenPopupHelp.ShowPopup();
+          ScreenPopupHelp.ShowFromKey(PressedKey);
         end;
     end;
   end;
