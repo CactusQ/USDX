@@ -123,6 +123,26 @@ class T(unittest.TestCase):
         od.write_suggest("x", error="boom")
         self.assertEqual(od.SUGGEST.read_text().splitlines()[1], "!boom")
 
+    def test_backfill_replaces_in_place_keeping_names(self):
+        import tempfile, json
+        import backfill as bf
+        root = Path(tempfile.mkdtemp())
+        q = root / "A - B (quick)"; a = root / "A - B (AI)"; q.mkdir(); a.mkdir()
+        (q / "A - B.mp3").write_bytes(b"old"); (q / "cover.jpg").write_bytes(b"c")
+        (q / "A - B.txt").write_text("#TITLE:B\n#ARTIST:A\n#MP3:A - B.mp3\n#COVER:cover.jpg\n#BPM:300\n: 0 1 5 x\nE\n")
+        (q / ".ondemand.json").write_text(json.dumps(dict(artist="A", title="B")))
+        (a / "A - B (AI).mp3").write_bytes(b"new"); (a / "mv.mp4").write_bytes(b"v")
+        (a / "A - B (AI).txt").write_text("#TITLE:B\n#ARTIST:A\n#MP3:A - B (AI).mp3\n#COVER:A - B (AI).jpg\n#VIDEO:mv.mp4\n#BPM:123\n: 0 4 7 la\nE\n")
+        txt = bf.apply_scored(q, a)
+        self.assertEqual(txt.name, "A - B.txt")                      # file name kept: the running game still finds it
+        body = txt.read_text()
+        self.assertIn("#MP3:A - B.mp3", body); self.assertIn("#COVER:cover.jpg", body); self.assertIn("#BPM:123", body)
+        self.assertIn(": 0 4 7 la", body); self.assertEqual((q / "A - B.mp3").read_bytes(), b"new")
+        self.assertTrue((q / "mv.mp4").exists())
+        self.assertEqual([d.name for d, _ in bf.pending(root)], ["A - B (quick)"])
+        bf.mark(q, {"artist": "A"}, scored="2026-11-29")
+        self.assertEqual(bf.pending(root), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

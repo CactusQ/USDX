@@ -81,6 +81,7 @@ in about 30-60 s and appears in the open song list without a restart.
 - Game side: `src/base/ULongqOnDemand.pas` (pure file protocol, tested by `longq/odtest`), `src/base/ULongqOdGame.pas`
   (per-frame poll, live add, toast, progress), `UScreenSongJumpto` (download submenu), `TScreenSong.LongqAddSongLive`,
   `TSongs.LongqAddSong`.
+- Backfill: `backfill.py --night` (LaunchAgent com.longnguyen.usdx-backfill, 01:20, until 08:00) rebuilds each quick song with ai_queue.py (REBUILD row) and replaces the quick chart in place (same file names, no restart); `--now` for idle in-session runs.
 - Tests: `python3 longq/ondemand/test_ondemand.py`; `longq/odtest` (fpc, see its header).
 - Keys: type a name in the search (F3 / search key); wait ~1 s; Down selects "Download: N songs", Right/Enter opens the
   list, Up/Down + Enter requests, Left/Esc goes back. The "Downloads" section shows progress bars.

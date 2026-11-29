@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Scored-chart backfill for on-demand songs (operator 2026-11-29).
+
+Every quick lyrics-only chart in songs/_QUICK_LYRICS (marked by .ondemand.json without "scored") is rebuilt by the
+existing ai_queue.py pipeline (real pitched notes, REBUILD row so the quick folder does not count as "already in the
+library"). The scored chart then REPLACES the quick files IN PLACE in the same folder (same .txt and .mp3 names, so a
+running game needs no restart: the sing path re-reads the chart file), and the temporary _NEW_AI folder is removed.
+
+usage:  backfill.py --night   build pending songs until 08:00 local (LaunchAgent com.longnguyen.usdx-backfill, 01:20)
+        backfill.py --now     build pending songs now (idle in-session; runs niced + background QoS)
+        backfill.py --apply <quick-folder> <ai-folder>   only the in-place replace step (tested)
+Host: Mac only (arm64 venv, MPS). Reads/writes under $HOME. Never touches ai_queue.py or the priority scripts.
+"""
+import argparse, json, os, re, shutil, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+AI = HOME / ".local/share/usdx_ai"
+OD = AI / "ondemand"
+DATA = Path(os.environ.get("USDX_DATA", HOME / "Library/Application Support/UltraStarDeluxe2026.2.0"))
+OUT_DIR = DATA / "songs" / "_QUICK_LYRICS"
+QUEUE_BIN = AI / "growth/bin/ai_queue.py"
+VPY = AI / "UltraSinger/.venv/bin/python"
+WORK = AI / "growth/work/aiq"
+STOP_HOUR = 8
+
+
+def header_value(lines, key):
+    for l in lines:
+        if l.upper().startswith("#" + key + ":"):
+            return l.split(":", 1)[1].strip()
+    return ""
+
+
+def set_header(lines, key, value):
+    """replace (or insert after #TITLE) a header line; header ends at the first non-# line"""
+    out, done = [], False
+    for l in lines:
+        if not done and l.upper().startswith("#" + key + ":"):
+            out.append(f"#{key}:{value}")
+            done = True
+        else:
+            out.append(l)
+    if not done:
+        out.insert(min(2, len(out)), f"#{key}:{value}")
+    return out
+
+
+def pending(out_dir=OUT_DIR):
+    """[(quick folder, meta dict)] for on-demand songs that still have the quick chart"""
+    res = []
+    for d in sorted(out_dir.glob("* (quick)")):
+        mf = d / ".ondemand.json"
+        if not mf.exists():
+            continue
+        try:
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not meta.get("scored"):
+            res.append((d, meta))
+    return res
+
+
+def apply_scored(quick, ai):
+    """Replace the quick chart in `quick` by the scored chart from `ai`, keeping the quick file names. Returns the txt path."""
+    q_txt = next(quick.glob("*.txt"))
+    a_txt = next(p for p in sorted(ai.glob("*.txt")) if "romaji" not in p.name.lower() and "kanji" not in p.name.lower())
+    lines = a_txt.read_text(encoding="utf-8", errors="replace").splitlines()
+    q_lines = q_txt.read_text(encoding="utf-8", errors="replace").splitlines()
+    q_mp3 = header_value(q_lines, "MP3")
+    a_mp3 = ai / header_value(lines, "MP3")
+    if not a_mp3.is_file():
+        raise RuntimeError("scored chart has no audio file")
+    tmp = quick / (q_mp3 + ".new")
+    shutil.copyfile(a_mp3, tmp)
+    os.replace(tmp, quick / q_mp3)             # same name, new inode: a loaded preview keeps its old file
+    lines = set_header(lines, "MP3", q_mp3)
+    lines = set_header(lines, "COVER", header_value(q_lines, "COVER") or "cover.jpg")
+    vid = header_value(lines, "VIDEO")
+    if vid and (ai / vid).is_file():
+        shutil.copyfile(ai / vid, quick / vid)
+    elif vid:
+        lines = [l for l in lines if not l.upper().startswith("#VIDEO:")]
+    tmp = q_txt.with_suffix(".txt.new")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.replace(tmp, q_txt)
+    return q_txt
+
+
+def mark(quick, meta, **kw):
+    meta.update(kw)
+    (quick / ".ondemand.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def build_one(quick, meta):
+    artist, title = meta["artist"], meta["title"]
+    q = OD / "requests_od_backfill.tsv"          # name matches ai_queue REQUEST_QUEUE: installs into the live _NEW_AI
+    q.write_text(f"{artist}\t{title}\tyt\tREBUILD\n", encoding="utf-8")
+    cmd = ["taskpolicy", "-b", "nice", "-n", "10", "arch", "-arm64", str(VPY), str(QUEUE_BIN), str(q), "--limit", "1", "--force"]
+    subprocess.run(cmd, timeout=3 * 3600, env={**os.environ, "AIQ_DEST": "live", "AIQ_STOP_HOUR": str(STOP_HOUR)})
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", f"{artist}_{title}").strip("_")[:80]
+    st = json.loads((WORK / slug / "status.json").read_text())
+    if st.get("status") != "installed":
+        mark(quick, meta, scored="skipped:" + str(st.get("status")))
+        return st.get("status")
+    ai = Path(st["folder"])
+    apply_scored(quick, ai)
+    shutil.rmtree(ai, ignore_errors=True)
+    mark(quick, meta, scored=time.strftime("%F %T"))
+    return "scored"
+
+
+def run(night):
+    done = 0
+    for quick, meta in pending():
+        if night and not (1 <= time.localtime().tm_hour < STOP_HOUR):
+            print("outside the night window"); break
+        print(f"backfill {quick.name}", flush=True)
+        try:
+            print("  ->", build_one(quick, meta), flush=True)
+        except Exception as e:
+            print("  -> error", e, flush=True)
+            mark(quick, meta, scored="error:" + str(e)[:80])
+        done += 1
+    return done
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--night", action="store_true")
+    ap.add_argument("--now", action="store_true")
+    ap.add_argument("--apply", nargs=2, metavar=("QUICK", "AI"))
+    a = ap.parse_args()
+    if a.apply:
+        print(apply_scored(Path(a.apply[0]), Path(a.apply[1])))
+    elif a.night or a.now:
+        run(a.night)
+    else:
+        ap.print_help()
+
+
+if __name__ == "__main__":
+    main()
