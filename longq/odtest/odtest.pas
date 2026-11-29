@@ -80,6 +80,15 @@ begin
   Expect(FileExists('/tmp/odtest_state.json') and not FileExists('/tmp/odtest_state.json.tmp'), 'state written atomically');
   LqStateRemove;
   Expect(not FileExists('/tmp/odtest_state.json'), 'state removed');
+  // card badge (2026-11-29): NEW until played, scored soon while pending, lyrics only when backfill gave up
+  Expect(LqOdBadge('', false, '2012') = '2012', 'badge: not on-demand keeps year');
+  Expect(LqOdBadge('{"artist": "A"}', false, '') = 'NEW · scored soon', 'badge: new + pending');
+  Expect(LqOdBadge('{"artist": "A"}', true, '') = 'scored soon', 'badge: played + pending');
+  Expect(LqOdBadge('{"scored": "2026-11-29 19:00:00"}', false, '') = 'NEW', 'badge: scored, unplayed');
+  Expect(LqOdBadge('{"scored": "2026-11-29 19:00:00"}', true, '2012') = '2012', 'badge: scored + played = year');
+  Expect(LqOdBadge('{'#10' "scored": "in_library:X - Y/X - Y.txt"'#10'}', true, '') = 'lyrics only', 'badge: in library');
+  Expect(LqOdBadge('{"scored":"skipped:usdb_no_audio_source"}', false, '2019') = '2019 · NEW · lyrics only', 'badge: skipped + year');
+  Expect(LqOdScoredValue('{"scored": 5}') = '', 'scored non-string ignored');
   WriteLn('unit fails=', Fails);
   if Fails > 0 then Halt(1);
 end.

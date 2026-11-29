@@ -45,6 +45,12 @@ function LqOdFindReq(const Reqs: TLqOdReqs; const Query: UTF8String): integer;
 function LqOdFmtSecs(Secs: integer): UTF8String;     // 307 -> '5:07'
 function LqOdFmtEta(Eta: integer): UTF8String;       // 12 -> '12 s', 95 -> '2 min'
 function LqOdStepLabel(const Step: UTF8String): UTF8String;
+{ longq (operator 2026-11-29 16:58/17:4x): card badge of an on-demand song in the year slot. MetaJson = .ondemand.json text
+  ('' when the song is no on-demand song), Played = it was sung once. "NEW" until first played; "scored soon" while the
+  scored chart is still being built; "lyrics only" when the backfill gave up; nothing once scored and played. }
+function LqOdBadge(const MetaJson: UTF8String; Played: boolean; const YearText: UTF8String): UTF8String;
+{ value of "scored" in .ondemand.json ('' when absent) }
+function LqOdScoredValue(const MetaJson: UTF8String): UTF8String;
 { single-quoted for /bin/sh }
 function LqOdShellQuote(const S: UTF8String): UTF8String;
 function LqOdSuggestCommand(const Query: UTF8String): UTF8String;
@@ -244,6 +250,52 @@ begin
     Result := IntToStr(Eta) + ' s'
   else
     Result := IntToStr((Eta + 30) div 60) + ' min';
+end;
+
+function JoinDot(const A, B: UTF8String): UTF8String;
+begin
+  if A = '' then
+    Result := B
+  else
+    Result := A + ' · ' + B;
+end;
+
+function LqOdScoredValue(const MetaJson: UTF8String): UTF8String;
+var
+  P, Q: integer;
+begin
+  Result := '';
+  P := Pos('"scored"', MetaJson);
+  if P = 0 then
+    Exit;
+  P := P + Length('"scored"');
+  while (P <= Length(MetaJson)) and (MetaJson[P] in [' ', ':', #9, #10, #13]) do
+    Inc(P);
+  if (P > Length(MetaJson)) or (MetaJson[P] <> '"') then
+    Exit;
+  Q := P + 1;
+  while (Q <= Length(MetaJson)) and (MetaJson[Q] <> '"') do
+    Inc(Q);
+  Result := Copy(MetaJson, P + 1, Q - P - 1);
+end;
+
+function LqOdBadge(const MetaJson: UTF8String; Played: boolean; const YearText: UTF8String): UTF8String;
+var
+  Sc, B: UTF8String;
+begin
+  Result := YearText;
+  if MetaJson = '' then
+    Exit;
+  Sc := LqOdScoredValue(MetaJson);
+  B := '';
+  if not Played then
+    B := 'NEW';
+  if Sc = '' then
+    B := JoinDot(B, 'scored soon')
+  else if (Pos('skipped:', Sc) = 1) or (Pos('error:', Sc) = 1) or (Pos('in_library:', Sc) = 1) then
+    B := JoinDot(B, 'lyrics only');
+  if B <> '' then
+    Result := JoinDot(YearText, B);
 end;
 
 function LqOdStepLabel(const Step: UTF8String): UTF8String;

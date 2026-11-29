@@ -36,6 +36,9 @@ function LqOdGameFind(const Reqs: TLqOdReqs; const Query: UTF8String): integer;
 procedure LqOdGameMarkSeen;
 { filled bar }
 procedure LqOdGameDrawBar(X, Y, W, H: single; Pct: integer);
+{ year slot text of a song card: YearText, plus "NEW" / "scored soon" / "lyrics only" for an on-demand song (folder holds
+  .ondemand.json). SongDir ends with the path delimiter, TxtPath is the full chart path. }
+function LqOdGameCardBadge(const SongDir, TxtPath, YearText: UTF8String): UTF8String;
 
 implementation
 
@@ -81,6 +84,9 @@ var
   EvSeen: integer = -1;       // event rows already turned into toasts (kept in events.seen: survives a restart)
   Unseen: integer = 0;
   ToastStart: array of cardinal;
+  Played: TStringList = nil;  // charts sung once (played.tsv)
+  MetaCache: TStringList;     // song dir=.ondemand.json text ('' = no on-demand song)
+  MetaFlush: cardinal = 0;
 
 function SongNameFromTxt(const Txt: UTF8String): UTF8String;
 var
@@ -231,11 +237,6 @@ begin
   ToastStart[N] := 0; // starts counting when it is first drawn (never while singing)
 end;
 
-procedure LqOdGameMarkSeen;
-begin
-  Unseen := 0;
-end;
-
 function ReadTextFile(const Path: UTF8String): TStringList;
 begin
   Result := TStringList.Create;
@@ -244,6 +245,81 @@ begin
   except
     Result.Clear;
   end;
+end;
+
+procedure LqOdGameMarkSeen;
+begin
+  Unseen := 0;
+end;
+
+{ played.tsv: one chart path per line, every song that reached the singing screen once ("new" marker until first played) }
+procedure LoadPlayed;
+begin
+  if Played <> nil then
+    Exit;
+  Played := TStringList.Create;
+  Played.Sorted := true;
+  Played.Duplicates := dupIgnore;
+  try
+    if FileExists(LqOdDir + '/played.tsv') then
+      Played.LoadFromFile(LqOdDir + '/played.tsv');
+  except
+    Played.Clear;
+  end;
+end;
+
+procedure NotePlayed(const TxtPath: UTF8String);
+var
+  F: TextFile;
+begin
+  LoadPlayed;
+  if (TxtPath = '') or (Played.IndexOf(TxtPath) >= 0) then
+    Exit;
+  Played.Add(TxtPath);
+  try
+    AssignFile(F, LqOdDir + '/played.tsv');
+    if FileExists(LqOdDir + '/played.tsv') then
+      Append(F)
+    else
+      Rewrite(F);
+    WriteLn(F, TxtPath);
+    CloseFile(F);
+  except
+  end;
+end;
+
+function LqOdGameCardBadge(const SongDir, TxtPath, YearText: UTF8String): UTF8String;
+var
+  I: integer;
+  Meta: UTF8String;
+  L: TStringList;
+begin
+  Result := YearText;
+  if SDL_GetTicks >= MetaFlush then
+  begin
+    MetaCache.Clear;       // the backfill rewrites .ondemand.json: re-read at most every 10 s
+    MetaFlush := SDL_GetTicks + 10000;
+  end;
+  I := MetaCache.IndexOfName(SongDir);
+  if I >= 0 then
+    Meta := MetaCache.ValueFromIndex[I]
+  else
+  begin
+    Meta := '';
+    if FileExists(SongDir + '.ondemand.json') then
+    begin
+      L := ReadTextFile(SongDir + '.ondemand.json');
+      Meta := StringReplace(StringReplace(L.Text, #10, ' ', [rfReplaceAll]), #13, ' ', [rfReplaceAll]);
+      L.Free;
+      if Meta = '' then
+        Meta := '{}';
+    end;
+    MetaCache.Add(SongDir + '=' + Meta);
+  end;
+  if Meta = '' then
+    Exit;
+  LoadPlayed;
+  Result := LqOdBadge(Meta, Played.IndexOf(TxtPath) >= 0, YearText);
 end;
 
 { events.tsv: "epoch TAB id TAB ready|failed TAB text", appended by the worker. A row that was not turned into a toast yet
@@ -517,6 +593,7 @@ begin
       SongP := CatSongs.Song[CatSongs.Selected].Path.Append(CatSongs.Song[CatSongs.Selected].FileName).ToUTF8;
     if Scr = 'sing' then
     begin
+      NotePlayed(SongP);    // the "NEW" card marker goes away once the song was sung
       Pl := AudioPlayback();
       if Assigned(Pl) then
         Pos := Pl.Position;
@@ -552,7 +629,10 @@ end;
 initialization
   Handled := TStringList.Create;
   Toasts := TStringList.Create;
+  MetaCache := TStringList.Create;
 finalization
   Handled.Free;
   Toasts.Free;
+  MetaCache.Free;
+  Played.Free;
 end.

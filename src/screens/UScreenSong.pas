@@ -349,6 +349,7 @@ uses
   UUnicodeUtils,
   Math,
   ULongqAutotest,
+  ULongqOdGame,
   ULongqVersions;
 
 const
@@ -693,6 +694,14 @@ function LongqCardTags(S: TSong; const YearText: UTF8String): UTF8String;
 // centred year text at X 400 in the Deluxe roulette).
 begin
   Result := YearText;
+  // longq (operator 2026-11-29 16:58/17:4x): on-demand songs only: "NEW" until first sung, "scored soon" while the scored
+  // chart is built, "lyrics only" when the backfill gave up. Short labels so the text stays clear of the icons.
+  try
+    if (S <> nil) and Assigned(S.Path) then
+      Result := LqOdGameCardBadge(S.Path.AppendPathDelim.ToUTF8, S.Path.Append(S.FileName).ToUTF8, YearText);
+  except
+    Result := YearText;
+  end;
 end;
 
 function TScreenSong.ParseInput(PressedKey: cardinal; CharCode: UCS4Char; PressedDown: boolean): boolean;
