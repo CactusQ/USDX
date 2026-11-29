@@ -256,3 +256,26 @@ class LoudnessScanTests(unittest.TestCase):
             m = str(int((sd / "a.mp3").stat().st_mtime))
             self.assertEqual(ls.todo([Path(d)], {str(sd / "a.mp3"): ("-11", "-1", m)}), [])
             self.assertEqual(len(ls.todo([Path(d)], {str(sd / "a.mp3"): ("-11", "-1", "0")})), 1)
+
+
+class BackfillPickTests(unittest.TestCase):
+    """2026-11-29: backfill skips songs already scored in the library and reuses the quick folder's audio"""
+    def test_library_copy_ignores_quick_and_requested(self):
+        import backfill as b, types
+        fake = types.SimpleNamespace(lookup=lambda a, t, usdb_ok=True: {"library": ["_QUICK_LYRICS/X - Y (quick)/X - Y.txt", "_REQUESTED/X - Y/X - Y.txt"]})
+        sys.modules["find_song"] = fake
+        try:
+            self.assertIsNone(b.library_copy("X", "Y"))
+            fake.lookup = lambda a, t, usdb_ok=True: {"library": ["_QUICK_LYRICS/X - Y (quick)/X - Y.txt", "X - Y/X - Y.txt"]}
+            self.assertEqual(b.library_copy("X", "Y"), "X - Y/X - Y.txt")
+        finally:
+            del sys.modules["find_song"]
+
+    def test_local_audio(self):
+        import backfill as b, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            q = Path(d) / "X - Y (quick)"; q.mkdir()
+            (q / "X - Y.txt").write_text("#TITLE:Y\n#MP3:X - Y.mp3\n")
+            self.assertIsNone(b.local_audio(q))
+            (q / "X - Y.mp3").write_bytes(b"x")
+            self.assertEqual(b.local_audio(q), q / "X - Y.mp3")

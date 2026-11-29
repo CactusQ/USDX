@@ -59,7 +59,7 @@ def pending(out_dir=OUT_DIR):
             meta = json.loads(mf.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if not meta.get("scored"):
+        if not meta.get("scored") or str(meta.get("scored")) == "skipped:usdb_no_audio_source":   # fixed 2026-11-29: retry
             res.append((d, meta))
     return res
 
@@ -95,10 +95,38 @@ def mark(quick, meta, **kw):
     (quick / ".ondemand.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
+def library_copy(artist, title):
+    """a scored chart of the same song already in the library (not the quick folder, not _QUICK_LYRICS), or None.
+    2026-11-29: Ariana Grande - 7 rings was requested although 'Ariana Grande - 7 Rings' (USDB human chart) is in the library."""
+    try:
+        sys.path.insert(0, str(QUEUE_BIN.parent))
+        import find_song
+        lib = find_song.lookup(artist, title, usdb_ok=False)["library"]
+    except Exception:
+        return None
+    lib = [x for x in lib if not x.startswith("_QUICK_LYRICS/") and not x.startswith("_REQUESTED/")]
+    return lib[0] if lib else None
+
+
+def local_audio(quick):
+    """the quick folder's own audio (already downloaded): ai_queue then needs no YouTube download"""
+    try:
+        q_txt = next(quick.glob("*.txt"))
+        f = quick / header_value(q_txt.read_text(encoding="utf-8", errors="replace").splitlines(), "MP3")
+        return f if f.is_file() else None
+    except StopIteration:
+        return None
+
+
 def build_one(quick, meta):
     artist, title = meta["artist"], meta["title"]
+    lib = library_copy(artist, title)
+    if lib:
+        mark(quick, meta, scored="in_library:" + lib)
+        return "in_library"
+    src = local_audio(quick)
     q = OD / "requests_od_backfill.tsv"          # name matches ai_queue REQUEST_QUEUE: installs into the live _NEW_AI
-    q.write_text(f"{artist}\t{title}\tyt\tREBUILD\n", encoding="utf-8")
+    q.write_text(f"{artist}\t{title}\t{src or 'yt'}\tREBUILD\n", encoding="utf-8")
     cmd = ["taskpolicy", "-b", "nice", "-n", "10", "arch", "-arm64", str(VPY), str(QUEUE_BIN), str(q), "--limit", "1", "--force"]
     # transport aware (operator 2026-11-29): the whole job freezes while the game is on the singing screen
     usdx_state.run_pausable(cmd, timeout=3 * 3600, env={**os.environ, "AIQ_DEST": "live", "AIQ_STOP_HOUR": str(STOP_HOUR)})
