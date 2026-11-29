@@ -1225,11 +1225,17 @@ begin
     WordArray[High(WordArray)] := FilterStr;
     MinPopularity := 0;
     for J := 0 to High(WordArray) do
-      case WordArray[J] of
-        '#popularity_hits': MinPopularity := 80;
-        '#popularity_popular': MinPopularity := 60;
-        '#popularity_all': MinPopularity := 0;
-      end;
+    begin
+      if WordArray[J] = '#popularity_hits' then
+        MinPopularity := 80
+      else if WordArray[J] = '#popularity_popular' then
+        MinPopularity := 60
+      else if WordArray[J] = '#popularity_all' then
+        MinPopularity := 0
+      else
+        Continue;
+      WordArray[J] := '';
+    end;
 
     for I := 0 to High(Song) do
     begin
@@ -1260,8 +1266,7 @@ begin
         // hyphen-insensitive: "kpop" finds K-pop, "top1" finds Karaoke Top100); "#Tag_Name" = exact tag only
         for J := 0 to High(WordArray) do
         begin
-          if (WordArray[J] = '#popularity_hits') or (WordArray[J] = '#popularity_popular') or
-             (WordArray[J] = '#popularity_all') then
+          if WordArray[J] = '' then
             Continue;
           if Pos('#genre_', WordArray[J]) = 1 then
             Song[i].Visible := Song[i].Visible and
