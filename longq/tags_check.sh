@@ -3,9 +3,9 @@
 # no audio (dummy driver), throwaway data dir + score DB copy. Default: scratch copies of a few songs, tagged in the
 # copy by apply_tags.py. "live": read-only scan of the live library (after the real tag pass).
 set -uo pipefail
-REPO="$HOME/src/USDX-fork-tags"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
 LIVE="$HOME/Library/Application Support/UltraStarDeluxe2026.2.0"
-BIN="$REPO/UltraStar Deluxe.app/Contents/MacOS/ultrastardx"
+BIN="${BIN:-$REPO/UltraStar Deluxe.app/Contents/MacOS/ultrastardx}"
 NAME="UltraStarDeluxe-tags-check-$$"
 DATA="$HOME/Library/Application Support/$NAME"
 WORK="$(mktemp -d -t usdx-tags)"

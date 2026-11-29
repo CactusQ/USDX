@@ -55,6 +55,7 @@ type
       fTagRow: array[0..5] of integer;
       fTagNames: TLqTagArray;
       fTagCounts: TLqCountArray;
+      fFilterChips: TLqTagArray;
       fTagSel: integer;
 
       procedure SetTextFound(Count: Cardinal);
@@ -234,37 +235,61 @@ begin
   UpdateTagRows;
 end;
 
-{ the word being typed = text after the last space; a finished chip (followed by a space) shows nothing }
+{ A blank search word offers filters. Type #Genre_ followed by a name to narrow the genre list. }
 procedure TScreenSongJumpto.UpdateTagRows;
 var
   Q: UTF8String;
-  P: integer;
+  I: integer;
 begin
   Q := Button[0].Text[0].Text;
-  P := LastDelimiter(' ', Q);
-  Q := Copy(Q, P + 1, Length(Q));
-  if (Q <> '') and (Q[1] = '#') then
-    Delete(Q, 1, 1);
+  Q := Copy(Q, LastDelimiter(' ', Q) + 1, Length(Q));
   SetLength(fTagNames, 0);
   SetLength(fTagCounts, 0);
-  if LqTagNorm(Q) <> '' then
-    CatSongs.LongqTagSuggest(Q, Length(fTagRow), fTagNames, fTagCounts);
+  SetLength(fFilterChips, 0);
+  if Q = '' then
+  begin
+    fTagNames := ['Browse genres', 'Hits (80+)', 'Popular (60+)', 'All popularity'];
+    fFilterChips := ['#Genre_', '#Popularity_Hits', '#Popularity_Popular', '#Popularity_All'];
+  end
+  else if Pos('#genre_', LowerCase(Q)) = 1 then
+  begin
+    CatSongs.LongqTagSuggest(Copy(Q, 8, MaxInt), MaxInt, fTagNames, fTagCounts, true);
+    SetLength(fFilterChips, Length(fTagNames));
+    for I := 0 to High(fTagNames) do
+      fFilterChips[I] := LqTagChip('Genre_' + fTagNames[I]);
+  end
+  else
+  begin
+    if Q[1] = '#' then
+      Delete(Q, 1, 1);
+    if LqTagNorm(Q) <> '' then
+      CatSongs.LongqTagSuggest(Q, Length(fTagRow), fTagNames, fTagCounts);
+    SetLength(fFilterChips, Length(fTagNames));
+    for I := 0 to High(fTagNames) do
+      fFilterChips[I] := LqTagChip(fTagNames[I]);
+  end;
+  for I := 0 to High(fTagCounts) do
+    fTagNames[I] := fTagNames[I] + '   ' + IntToStr(fTagCounts[I]);
   if fTagSel > High(fTagNames) then
     fTagSel := High(fTagNames);
 end;
 
 procedure TScreenSongJumpto.ApplyTag(Index: integer);
 var
-  T: UTF8String;
-  P: integer;
+  T, Chip: UTF8String;
 begin
   T := Button[0].Text[0].Text;
-  P := LastDelimiter(' ', T);
-  Button[0].Text[0].Text := Copy(T, 1, P) + LqTagChip(fTagNames[Index]) + ' ';
+  Chip := fFilterChips[Index];
+  Button[0].Text[0].Text := Copy(T, 1, LastDelimiter(' ', T)) + Chip;
   fTagSel := -1;
-  Refilter;
-  SetLength(fTagNames, 0); // chip done: no list until the next word
-  ScreenSong.NextRandomSearchIdx := CatSongs.VisibleSongs;
+  if Chip = '#Genre_' then
+    UpdateTagRows
+  else
+  begin
+    Button[0].Text[0].Text := Button[0].Text[0].Text + ' ';
+    Refilter;
+    ScreenSong.NextRandomSearchIdx := CatSongs.VisibleSongs;
+  end;
 end;
 
 procedure TScreenSongJumpto.SetVisible(Value: boolean);
@@ -298,11 +323,12 @@ begin
   Button[0].Text[0].Selected := true;
 
   fLastPlayed := ScreenSong.Interaction;
+  UpdateTagRows;
 end;
 
 function TScreenSongJumpto.Draw: boolean;
 var
-  I: integer;
+  I, FirstRow, RowCount, Entry: integer;
 begin
   Renderer.ClearFrameBuffer(CLEAR_DEPTH);
   for I := 0 to High(fTagRow) do
@@ -310,13 +336,19 @@ begin
   Result := inherited Draw;
   if Length(fTagNames) = 0 then
     Exit;
-  // longq: dark box + one row per matching tag ("K-pop  336"), picked row yellow
+  RowCount := Length(fTagNames);
+  if RowCount > Length(fTagRow) then
+    RowCount := Length(fTagRow);
+  FirstRow := 0;
+  if fTagSel >= RowCount then
+    FirstRow := fTagSel - RowCount + 1;
   Renderer.DrawQuad(Theme.SongJumpto.TextFound.X - 8, Theme.SongJumpto.TextFound.Y + 26, 0.98,
-    300, 24 * Length(fTagNames) + 8, 0, 0, 0, 0.8);
-  for I := 0 to High(fTagNames) do
+    300, 24 * RowCount + 8, 0, 0, 0, 0.8);
+  for I := 0 to RowCount - 1 do
   begin
-    Text[fTagRow[I]].Text := fTagNames[I] + '   ' + IntToStr(fTagCounts[I]);
-    if I = fTagSel then
+    Entry := FirstRow + I;
+    Text[fTagRow[I]].Text := fTagNames[Entry];
+    if Entry = fTagSel then
     begin
       Text[fTagRow[I]].ColR := 1; Text[fTagRow[I]].ColG := 0.85; Text[fTagRow[I]].ColB := 0.2;
     end

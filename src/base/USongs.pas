@@ -145,7 +145,7 @@ type
     function SetFilter(FilterStr: UTF8String; Filter: TSongFilter): cardinal;
     { longq: tags matching Query (prefix, see ULongqTagMatch) over all song-list entries, most songs first;
       Counts[i] = number of entries carrying Names[i]. At most Max rows. }
-    procedure LongqTagSuggest(const Query: UTF8String; Max: integer; out Names: TLqTagArray; out Counts: TLqCountArray);
+    procedure LongqTagSuggest(const Query: UTF8String; Max: integer; out Names: TLqTagArray; out Counts: TLqCountArray; Genres: boolean = false);
   end;
 
 var
@@ -1191,7 +1191,7 @@ end;
 
 function TCatSongs.SetFilter(FilterStr: UTF8String; Filter: TSongFilter): cardinal;
 var
-  I, J:      integer;
+  I, J, MinPopularity: integer;
   TmpString: UTF8String;
   WordArray: array of UTF8String;
 begin
@@ -1223,6 +1223,13 @@ begin
 
     // Copy last word
     WordArray[High(WordArray)] := FilterStr;
+    MinPopularity := 0;
+    for J := 0 to High(WordArray) do
+      case WordArray[J] of
+        '#popularity_hits': MinPopularity := 80;
+        '#popularity_popular': MinPopularity := 60;
+        '#popularity_all': MinPopularity := 0;
+      end;
 
     for I := 0 to High(Song) do
     begin
@@ -1248,12 +1255,18 @@ begin
           fltTags:
             TmpString := Song[i].TagsASCII;
         end;
-        Song[i].Visible := true;
+        Song[i].Visible := (MinPopularity = 0) or (Song[i].LongqPop >= MinPopularity);
         // Look for every searched word. longq: a word also matches the song's tags (prefix, case/space/
         // hyphen-insensitive: "kpop" finds K-pop, "top1" finds Karaoke Top100); "#Tag_Name" = exact tag only
         for J := 0 to High(WordArray) do
         begin
-          if (WordArray[J] <> '') and (WordArray[J][1] = '#') then
+          if (WordArray[J] = '#popularity_hits') or (WordArray[J] = '#popularity_popular') or
+             (WordArray[J] = '#popularity_all') then
+            Continue;
+          if Pos('#genre_', WordArray[J]) = 1 then
+            Song[i].Visible := Song[i].Visible and
+              LqWordMatchesTags('#' + Copy(WordArray[J], 8, MaxInt), LqSplitTags(Song[i].GenreASCII))
+          else if (WordArray[J] <> '') and (WordArray[J][1] = '#') then
             Song[i].Visible := Song[i].Visible and LqWordMatchesTags(WordArray[J], Song[i].LongqTags)
           else if Filter in [fltAll, fltTags, fltGenre] then
             Song[i].Visible := Song[i].Visible and
@@ -1283,9 +1296,9 @@ begin
   ResetVisibleIndexCache;
 end;
 
-procedure TCatSongs.LongqTagSuggest(const Query: UTF8String; Max: integer; out Names: TLqTagArray; out Counts: TLqCountArray);
+procedure TCatSongs.LongqTagSuggest(const Query: UTF8String; Max: integer; out Names: TLqTagArray; out Counts: TLqCountArray; Genres: boolean);
 var
-  All: TLqTagArray;
+  All, Values: TLqTagArray;
   N: TLqCountArray;
   I, J, K: integer;
   T: UTF8String;
@@ -1297,14 +1310,27 @@ begin
   begin
     if Song[I].Main then
       Continue;
-    for J := 0 to High(Song[I].LongqTags) do
+    if Genres then
+      Values := LqSplitTags(Song[I].Genre)
+    else
+      Values := Song[I].LongqTags;
+    for J := 0 to High(Values) do
     begin
-      T := Song[I].LongqTags[J];
-      if not LqTagPrefixMatch(T, Query) then
+      T := Values[J];
+      if (Query <> '') and not LqTagPrefixMatch(T, Query) then
         Continue;
       K := 0;
-      while (K <= High(All)) and not LqTagEqual(All[K], T) do
+      while K <= High(All) do
+      begin
+        if Genres then
+        begin
+          if LqTagEqual(TransliterateToASCII(All[K]), TransliterateToASCII(T)) then
+            Break;
+        end
+        else if LqTagEqual(All[K], T) then
+          Break;
         Inc(K);
+      end;
       if K > High(All) then
       begin
         SetLength(All, K + 1);
@@ -1454,6 +1480,31 @@ begin
       Hit := N >= CatSongs.SetFilter(LqTagChip(Names[0]) + ' a', fltAll);
       Expect(Hit, 'chip + text narrows');
     end;
+  end;
+  CatSongs.SetFilter('', fltAll);
+  CatSongs.LongqTagSuggest('', 6, Names, Counts, true);
+  Expect(Length(Names) > 0, 'genre picker contains chart genres');
+  for J := 0 to High(Names) do
+  begin
+    Q := LqTagChip('Genre_' + Names[J]);
+    N := CatSongs.SetFilter(Q, fltAll);
+    Expect(N = Counts[J], Format('%s shows %d charts, picker shows %d', [Q, N, Counts[J]]));
+    for Want in [60, 80] do
+    begin
+      if Want = 60 then
+        N := CatSongs.SetFilter(Q + ' #Popularity_Popular', fltAll)
+      else
+        N := CatSongs.SetFilter(Q + ' #Popularity_Hits', fltAll);
+      Hit := true;
+      for I := 0 to High(CatSongs.Song) do
+        if CatSongs.Song[I].Visible <> ((not CatSongs.Song[I].Main) and
+            (CatSongs.Song[I].LongqPop >= Want) and LqWordMatchesTags(
+              '#' + TransliterateToASCII(Names[J]), LqSplitTags(CatSongs.Song[I].GenreASCII))) then
+          Hit := false;
+      Expect(Hit, Format('%s + popularity %d gives %d matching songs', [Q, Want, N]));
+    end;
+    N := CatSongs.SetFilter(Q + ' #Popularity_Hits #Popularity_All', fltAll);
+    Expect(N = Counts[J], 'All clears the popularity threshold');
   end;
   CatSongs.SetFilter('', fltAll);
   WriteLn('dry run fails=', Fails);
