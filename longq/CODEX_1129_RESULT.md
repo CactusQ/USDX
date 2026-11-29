@@ -1,0 +1,5 @@
+- Song Search now offers keyboard genre browsing, Hits (80+), Popular (60+), and All in `e17804ef` and `5ea5a59e`.
+- Backed up and backfilled 7 of 1,572 chart files. Verified no missing genres or stray genre whitespace in the baseline; preserved LF and CRLF.
+- Approved Spotify sync queued 11 tracks. The playlist and existing request runs are active, with 0 charts added so far.
+- Promoted build `c97a97f0` installed after the game exited. Code signature verified. `tags_check.sh live` passed all 59 checks on the installed binary.
+- Shared `selftest.sh` passed the two-player post-score transition on the promoted build, with 111 frames checked.
