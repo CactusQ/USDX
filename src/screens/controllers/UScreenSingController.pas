@@ -802,7 +802,9 @@ begin
   Text[screenSingViewRef.SongNameText].Visible := false;
 
   BadPlayer := AudioInputProcessor.CheckPlayersConfig(PlayersPlay);
-  if (BadPlayer <> 0) and CheckPlayerConfigOnNextSong then
+  // longq (operator 2026-11-29): "it should work for all 1-4 mics, doesnt matter if a mic is connected or not":
+  // never pop the no-mic warning; an unplugged player just scores nothing.
+  if False and (BadPlayer <> 0) and CheckPlayerConfigOnNextSong then
   begin
     ScreenPopupError.ShowPopup(
         Format(Language.Translate('ERROR_PLAYER_NO_DEVICE_ASSIGNMENT'),
