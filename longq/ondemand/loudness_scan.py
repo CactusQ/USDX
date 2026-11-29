@@ -16,6 +16,7 @@ import usdx_state
 
 HOME = Path(os.environ.get("HOME", "~")).expanduser()
 TABLE = Path(os.environ.get("USDX_LOUDNESS_TSV", HOME / ".local/share/usdx_ai/loudness.tsv"))
+FAST = False   # --fast (night window 01:00-07:00): normal priority; run_pausable still freezes ffmpeg while someone sings
 SONGS = HOME / "Library/Application Support/UltraStarDeluxe2026.2.0/songs"
 RE_I = re.compile(r"^\s*I:\s*(-?[\d.]+|-inf)\s+LUFS", re.M)
 RE_TP = re.compile(r"^\s*Peak:\s*(-?[\d.]+|-inf)\s+dBFS", re.M)
@@ -32,7 +33,7 @@ def parse_ebur128(stderr):
 
 def measure(path, timeout=600):
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"]
-    if not usdx_state.is_singing():
+    if not FAST and not usdx_state.is_singing():
         cmd = ["taskpolicy", "-b"] + cmd
     out = tempfile.TemporaryFile("w+")
     rc = usdx_state.run_pausable(cmd, timeout=timeout, stdout=subprocess.DEVNULL, stderr=out)
@@ -86,17 +87,61 @@ def scan_file(path, rows):
     return "measured"
 
 
+def todo(dirs, rows):
+    """mp3 files whose table row is missing or has a stale mtime (deduped, sorted)"""
+    out = {}
+    for d in dirs:
+        for txt in sorted(d.rglob("*.txt")):
+            mp3 = mp3_of(txt)
+            if mp3 and str(mp3) not in out:
+                r = rows.get(str(mp3))
+                if not r or r[2] != str(int(mp3.stat().st_mtime)):
+                    out[str(mp3)] = mp3
+    return list(out.values())
+
+
+def main_parallel(a, rows):
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    files = todo([Path(x) for x in (a.dir or [SONGS])], rows)
+    if a.limit:
+        files = files[:a.limit]
+    print(f"{len(files)} files to measure with {a.jobs} jobs", flush=True)
+    n = 0
+    with ThreadPoolExecutor(a.jobs) as ex:
+        fut = {ex.submit(measure, f): f for f in files}
+        for f in as_completed(fut):
+            try:
+                r = f.result()
+            except Exception as e:
+                r = None
+            p = fut[f]
+            n += 1
+            if r:
+                rows[str(p)] = (f"{r[0]:.1f}", f"{r[1]:.1f}", str(int(p.stat().st_mtime)))
+            print("measured" if r else "failed", p, flush=True)
+            if n % 20 == 0:
+                save(rows)
+    save(rows)
+    print(f"scanned {n}, table rows {len(rows)}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--dir", action="append")
     ap.add_argument("--file")
+    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--fast", action="store_true")
     a = ap.parse_args()
+    global FAST
+    FAST = a.fast
     rows = load()
     if a.file:
         print(scan_file(a.file, rows))
         save(rows)
         return
+    if a.jobs > 1:
+        return main_parallel(a, rows)
     n = 0
     for d in [Path(x) for x in (a.dir or [SONGS])]:
         for txt in sorted(d.rglob("*.txt")):

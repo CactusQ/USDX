@@ -244,3 +244,15 @@ class LoudnessScanTests(unittest.TestCase):
             self.assertEqual(ls.scan_file(mp3, rows), "same")
             ls.save(rows)
             self.assertIn(mp3, ls.load())
+
+    def test_todo_skips_fresh_and_dedupes(self):
+        import loudness_scan as ls, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            sd = Path(d) / "A - B"; sd.mkdir()
+            (sd / "a.mp3").write_bytes(b"x")
+            (sd / "A - B.txt").write_text("#TITLE:B\n#MP3:a.mp3\n")
+            (sd / "A - B [DUET].txt").write_text("#TITLE:B\n#MP3:a.mp3\n")
+            self.assertEqual(len(ls.todo([Path(d)], {})), 1)
+            m = str(int((sd / "a.mp3").stat().st_mtime))
+            self.assertEqual(ls.todo([Path(d)], {str(sd / "a.mp3"): ("-11", "-1", m)}), [])
+            self.assertEqual(len(ls.todo([Path(d)], {str(sd / "a.mp3"): ("-11", "-1", "0")})), 1)
