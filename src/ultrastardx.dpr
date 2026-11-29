@@ -209,6 +209,8 @@ uses
   ULongqTagMatch    in 'base\ULongqTagMatch.pas',
   ULongqOnDemand    in 'base\ULongqOnDemand.pas',
   ULongqOdGame      in 'base\ULongqOdGame.pas',
+  ULongqVolume      in 'base\ULongqVolume.pas',
+  ULongqState       in 'base\ULongqState.pas',
   UEditorLyrics     in 'base\UEditorLyrics.pas',
   USkins            in 'base\USkins.pas',
   UThemes           in 'base\UThemes.pas',

@@ -144,7 +144,8 @@ implementation
 
 uses
   ULog,
-  ULongqPrefetch;
+  ULongqPrefetch,
+  ULongqVolume;
 
 var
   LongqPrefetchNext: boolean = false;
@@ -239,6 +240,9 @@ begin
     FVocalsShare := 1;
 
   UpdateStreamVolumes;
+  // longq: master volume x loudness gain of this song (files are never touched)
+  LqCurrentAudio := CurrentFileName;
+  SetAppVolume(LqVolOutputAmp(CurrentFileName));
 
   Result := true;
 end;

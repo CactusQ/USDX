@@ -135,7 +135,15 @@ begin
     Exit;
   Body := StringReplace(Copy(Word, 2, MaxInt), '_', ' ', [rfReplaceAll]);
   if LowerCase(Copy(Body, 1, 10)) = 'popularity' then
-    Result := ''
+  begin
+    // operator 2026-11-29 17:10: friendly names, never the raw chip text. Hits = score 80+, Popular = 60+.
+    if LowerCase(Body) = 'popularity hits' then
+      Result := 'Biggest hits'
+    else if LowerCase(Body) = 'popularity popular' then
+      Result := 'Well-known'
+    else
+      Result := '';
+  end
   else if LowerCase(Copy(Body, 1, 6)) = 'genre ' then
     Result := 'Genre: ' + Copy(Body, 7, MaxInt)
   else

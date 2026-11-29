@@ -79,6 +79,8 @@ uses
   UGraphicClasses,
   UHelp,
   UIni,
+  ULongqState,
+  ULongqVolume,
   UJoystick,
   ULanguage,
   ULog,
@@ -395,27 +397,19 @@ end;
   ~/Music/LiveVocal/karaokefx.gamevol; we pick up changes every 250 ms. }
 var
   KfxNextCheck: cardinal = 0;
-  KfxLastAge: longint = -1;
 procedure KfxPollGameVolume;
 var
-  Path: string;
-  Age: longint;
-  F: TextFile;
-  V: integer;
+  Playback: IAudioPlayback;
 begin
   if SDL_GetTicks < KfxNextCheck then Exit;
   KfxNextCheck := SDL_GetTicks + 250;
-  Path := GetEnvironmentVariable('HOME') + '/Music/LiveVocal/karaokefx.gamevol';
-  Age := FileAge(Path);
-  if (Age = -1) or (Age = KfxLastAge) then Exit;
-  KfxLastAge := Age;
-  try
-    AssignFile(F, Path); Reset(F);
-    try ReadLn(F, V); finally CloseFile(F); end;
-    if V < 0 then V := 0; if V > 100 then V := 100;
-    Ini.AudioVolume := V;
-    SetAudioVolumePercent(V);
-  except
+  // by CONTENT, not mtime (FileAge has 1-2 s resolution and misses two writes inside one second)
+  if LqMasterPoll(GetEnvironmentVariable('HOME') + '/Music/LiveVocal/karaokefx.gamevol') then
+  begin
+    // master = mixer app volume x this song's loudness gain: scales music, preview and stems together, ratios stay
+    Playback := AudioPlayback();
+    if Assigned(Playback) then
+      Playback.SetAppVolume(LqVolOutputAmp(LqCurrentAudio));
   end;
 end;
 
@@ -436,6 +430,9 @@ begin
   SuppressKey := false;
   while (SDL_PollEvent(@Event) <> 0) do
   begin
+    if (Event.type_ = SDL_KEYDOWN) or (Event.type_ = SDL_MOUSEMOTION) or (Event.type_ = SDL_MOUSEBUTTONDOWN) or
+       (Event.type_ = SDL_MOUSEWHEEL) or (Event.type_ = SDL_JOYBUTTONDOWN) or (Event.type_ = SDL_JOYAXISMOTION) then
+      LqStateTouch; // transport state: last real input, for idle_minutes()
     case Event.type_ of
       SDL_QUITEV:
       begin

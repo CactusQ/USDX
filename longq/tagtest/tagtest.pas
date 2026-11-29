@@ -27,9 +27,11 @@ begin
   Expect(not LqWordMatchesTags('hyperpop', T), 'no false match');
   Expect(LqChipLabel('#Genre_Hip-hop') = 'Genre: Hip-hop', 'chip label: genre');
   Expect(LqChipLabel('#Karaoke_Top100') = 'Karaoke Top100', 'chip label: plain tag, underscores to spaces');
-  Expect(LqChipLabel('#Popularity_Hits') = '', 'chip label: popularity hidden');
+  Expect(LqChipLabel('#Popularity_Hits') = 'Biggest hits', 'chip label: popularity hits');
+  Expect(LqChipLabel('#Popularity_Popular') = 'Well-known', 'chip label: popularity popular');
+  Expect(LqChipLabel('#Popularity_All') = '', 'chip label: popularity all hidden');
   Expect(LqChipLabel('nights') = 'nights', 'chip label: normal word unchanged');
-  Expect(LqQueryLabel('frank #Genre_R&B  #Popularity_Hits') = 'frank Genre: R&B', 'query label maps chips, drops hidden ones');
+  Expect(LqQueryLabel('frank #Genre_R&B  #Popularity_Hits') = 'frank Genre: R&B Biggest hits', 'query label maps chips');
   Expect(Pos('#', LqQueryLabel('#Genre_Rap #Duet')) = 0, 'no raw chip syntax in a label');
   WriteLn('unit fails=', Fails);
   if Fails > 0 then Halt(1);
