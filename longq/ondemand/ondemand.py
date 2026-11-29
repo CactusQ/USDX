@@ -28,6 +28,8 @@ Host notes: Mac-only today (needs the usdx_ai pipeline + arm64 venv python for y
 Tests: ondemand/test_ondemand.py (pure functions, no network)."""
 import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import usdx_state
 
 HOME = Path.home()
 AI = HOME / ".local/share/usdx_ai"
@@ -88,9 +90,33 @@ def write_state(rows):
     tmp.replace(STATE)
 
 
+EVENTS = OD / "events.tsv"
+
+
+def record_event(rid, status, text):
+    """Persistent 'unseen' queue the game drains at a calm moment (operator 2026-11-29: never miss a result because he was
+    in the game, never distract him while singing). One row: epoch, id, status, text."""
+    OD.mkdir(parents=True, exist_ok=True)
+    with open(EVENTS, "a", encoding="utf-8") as f:
+        f.write(f"{int(time.time())}\t{rid}\t{status}\t{' '.join(str(text).split())}\n")
+
+
+def game_in_front():
+    """True when UltraStar is the frontmost app (lsappinfo needs no automation permission, nothing can pop up)."""
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if not asn:
+            return False
+        out = subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True, timeout=5).stdout
+        return "ultrastar" in out.lower()
+    except Exception:
+        return False
+
+
 def notify(title, text):
-    """macOS notification (operator 2026-11-29: he must see the end of a request even outside the game). Never raises."""
-    if not shutil.which("osascript"):
+    """macOS notification (operator 2026-11-29: he must see the end of a request even outside the game). Never raises.
+    Skipped while the game is frontmost: the game shows its own small toast at the next calm moment."""
+    if not shutil.which("osascript") or game_in_front() or usdx_state.is_singing():
         return
     q = lambda x: str(x).replace("\\", " ").replace('"', "'")[:160]
     try:
@@ -522,6 +548,7 @@ def build_song(query, dest_root, timings=None, prog=None):
     t_all = time.time()
 
     def step(name, fn):
+        usdx_state.wait_until_not_singing(max_wait_s=900)   # transport aware: no heavy step while someone sings
         t = time.time()
         v = fn()
         timings[name] = round(time.time() - t, 1)
@@ -626,10 +653,12 @@ def process_pending():
             with open(OD / "timings.jsonl", "a") as f:
                 f.write(json.dumps(dict(query=q, **info["timings"], ts=time.strftime("%F %T"))) + "\n")
             print(f"READY {folder.name} {info['timings']}", flush=True)
+            record_event(rid, "ready", f"{info['artist']} - {info['title']}")
             notify("Ready to sing", f"{info['artist']} - {info['title']}")
         except Exception as e:
             set_state(rows, rid, "failed", q, str(e), prog.step, prog.pct, 0)
             print(f"FAILED {q}: {e}", flush=True)
+            record_event(rid, "failed", q)
             notify("Could not get a song", f"{q}: {friendly_reason(e)}")
         done += 1
 

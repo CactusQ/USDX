@@ -12,6 +12,8 @@ usage:  backfill.py --night   build pending songs until 08:00 local (LaunchAgent
 Host: Mac only (arm64 venv, MPS). Reads/writes under $HOME. Never touches ai_queue.py or the priority scripts.
 """
 import argparse, json, os, re, shutil, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import usdx_state
 from pathlib import Path
 
 HOME = Path.home()
@@ -98,7 +100,8 @@ def build_one(quick, meta):
     q = OD / "requests_od_backfill.tsv"          # name matches ai_queue REQUEST_QUEUE: installs into the live _NEW_AI
     q.write_text(f"{artist}\t{title}\tyt\tREBUILD\n", encoding="utf-8")
     cmd = ["taskpolicy", "-b", "nice", "-n", "10", "arch", "-arm64", str(VPY), str(QUEUE_BIN), str(q), "--limit", "1", "--force"]
-    subprocess.run(cmd, timeout=3 * 3600, env={**os.environ, "AIQ_DEST": "live", "AIQ_STOP_HOUR": str(STOP_HOUR)})
+    # transport aware (operator 2026-11-29): the whole job freezes while the game is on the singing screen
+    usdx_state.run_pausable(cmd, timeout=3 * 3600, env={**os.environ, "AIQ_DEST": "live", "AIQ_STOP_HOUR": str(STOP_HOUR)})
     slug = re.sub(r"[^A-Za-z0-9]+", "_", f"{artist}_{title}").strip("_")[:80]
     st = json.loads((WORK / slug / "status.json").read_text())
     if st.get("status") != "installed":

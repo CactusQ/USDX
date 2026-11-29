@@ -132,14 +132,36 @@ class T(unittest.TestCase):
 
     def test_notify_never_raises_and_escapes(self):
         calls = []
-        real = od.subprocess.run
+        real, real_front = od.subprocess.run, od.game_in_front
         od.subprocess.run = lambda cmd, **kw: calls.append(cmd)
+        od.game_in_front = lambda: False
         try:
             od.notify('x"y', 'a\\b "quoted"')
         finally:
-            od.subprocess.run = real
+            od.subprocess.run, od.game_in_front = real, real_front
         self.assertEqual(len(calls), 1)
         self.assertNotIn('"quoted"', calls[0][2])
+
+    def test_record_event_row(self):
+        import tempfile
+        od.EVENTS = Path(tempfile.mkdtemp()) / "events.tsv"
+        od.OD = od.EVENTS.parent
+        od.record_event("abc", "ready", "Frank Ocean \t Nights\n")
+        row = od.EVENTS.read_text().splitlines()
+        self.assertEqual(len(row), 1)
+        p = row[0].split("\t")
+        self.assertEqual(p[1:], ["abc", "ready", "Frank Ocean Nights"])
+
+    def test_notify_skipped_when_game_in_front(self):
+        calls = []
+        real_run, real_front = od.subprocess.run, od.game_in_front
+        od.subprocess.run = lambda cmd, **kw: calls.append(cmd)
+        od.game_in_front = lambda: True
+        try:
+            od.notify("t", "x")
+        finally:
+            od.subprocess.run, od.game_in_front = real_run, real_front
+        self.assertEqual(calls, [])
 
     def test_friendly_reason_hides_internals(self):
         self.assertEqual(od.friendly_reason("no synced lyrics found for this request"), "no synced lyrics")
@@ -168,3 +190,34 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
+
+
+class UsdxStateTests(unittest.TestCase):
+    def _write(self, d, **kw):
+        import json, os
+        st = {"screen": "menu", "playing": False, "song": "", "pos_s": 0, "ts": 1000, "last_input_ts": 1000}
+        st.update(kw)
+        p = os.path.join(d, "g.json")
+        open(p, "w").write(json.dumps(st))
+        return p
+
+    def test_state(self):
+        import tempfile, usdx_state as u
+        with tempfile.TemporaryDirectory() as d:
+            p = self._write(d, screen="sing", last_input_ts=400)
+            self.assertTrue(u.is_singing(p, now=1002))
+            self.assertIsNone(u.read(p, now=1006))          # older than 5 s = game closed
+            self.assertFalse(u.is_singing(p, now=1006))
+            self.assertAlmostEqual(u.idle_minutes(p, now=1002), 10.0, places=1)
+            self.assertEqual(u.quiet_prefix(p, now=1002), ["taskpolicy", "-b"])
+            self.assertFalse(u.may_install(p, now=1002, hour=14))      # singing
+            p = self._write(d, screen="songselect", last_input_ts=300)
+            self.assertTrue(u.may_install(p, now=1002, hour=14))       # idle 11+ min
+            p = self._write(d, screen="songselect", last_input_ts=990)
+            self.assertFalse(u.may_install(p, now=1002, hour=14))      # active
+            self.assertTrue(u.may_install(p, now=1002, hour=2))        # 01:00+
+            self.assertTrue(u.may_install(d + "/none.json", now=1002)) # closed
+
+    def test_pausable_runs(self):
+        import usdx_state as u
+        self.assertEqual(u.run_pausable(["true"], timeout=20), 0)
