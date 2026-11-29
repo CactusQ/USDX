@@ -26,7 +26,7 @@ usage:  ondemand.py --once                 process every pending request (Launch
         ondemand.py --build "<query>" [--out DIR]   build one song into DIR (default scratch), print per-step seconds; no state
 Host notes: Mac-only today (needs the usdx_ai pipeline + arm64 venv python for yt-dlp deps); every path comes from $HOME.
 Tests: ondemand/test_ondemand.py (pure functions, no network)."""
-import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, unicodedata, urllib.parse, urllib.request
+import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 
 HOME = Path.home()
@@ -86,6 +86,31 @@ def write_state(rows):
     tmp = STATE.with_suffix(".tmp")
     tmp.write_text("".join("\t".join(r) + "\n" for r in rows.values()), encoding="utf-8")
     tmp.replace(STATE)
+
+
+def notify(title, text):
+    """macOS notification (operator 2026-11-29: he must see the end of a request even outside the game). Never raises."""
+    if not shutil.which("osascript"):
+        return
+    q = lambda x: str(x).replace("\\", " ").replace('"', "'")[:160]
+    try:
+        subprocess.run(["osascript", "-e", f'display notification "{q(text)}" with title "{q(title)}"'], timeout=10,
+                       capture_output=True)
+    except Exception:
+        pass
+
+
+def friendly_reason(err):
+    e = str(err).lower()
+    if "lyrics" in e:
+        return "no synced lyrics"
+    if "youtube" in e or "yt-dlp" in e:
+        return "no matching audio"
+    if "disk" in e:
+        return "disk is full"
+    if "already built" in e:
+        return "it is already in your library"
+    return "something went wrong"
 
 
 def set_state(rows, rid, status, query, info="", step="", pct=0, eta=0, **extra):
@@ -187,6 +212,10 @@ def version_label(title, album=""):
     return m[1].lower() if m else ""
 
 
+def sym(s):
+    return sum(1 for c in s if not c.isalnum() and not c.isspace())
+
+
 def suggestions(query, results, per_group=8):
     """Downloadable songs for a free-text query, grouped so the game can show what the words matched:
       A  the artist is named in the query  -> that artist's tracks
@@ -206,8 +235,16 @@ def suggestions(query, results, per_group=8):
         label = version_label(title, r.get("albumName") or "")
         if label:
             title = re.sub(r"\s*[(\[][^)\]]*\b%s\b[^)\]]*[)\]]" % re.escape(label), "", title, flags=re.I).strip() or title
+        artist, title = " ".join(artist.split()), " ".join(title.split())
         key = (norm(artist), norm(title), label)
-        if key in seen or not key[1]:
+        if not key[1]:
+            continue
+        if key in seen:
+            # the same song twice: keep the spelling that has more symbols ("Pink + White" over "Pink White")
+            for grp in groups.values():
+                for k, row in enumerate(grp):
+                    if row[4] == artist and norm(row[5]) == key[1] and sym(title) > sym(row[5]):
+                        grp[k] = row[:5] + (title,) + row[6:]
             continue
         seen.add(key)
         at, tt = set(key[0].split()), set(key[1].split())
@@ -334,6 +371,29 @@ def language_of(text):
     return "English"
 
 
+class creep:
+    """Context manager: while one blocking call runs (lrclib search, YouTube search, prep.py) move the bar smoothly from
+    frac `lo` to `hi` of `step` over `secs` seconds (operator 2026-11-29: 'download 1% after 15 s')."""
+    def __init__(self, prog, step, lo, hi, secs):
+        self.prog, self.step, self.lo, self.hi, self.secs = prog, step, lo, hi, secs
+        self.stop = threading.Event()
+
+    def _run(self):
+        t0 = time.time()
+        while not self.stop.wait(0.5):
+            f = min(1.0, (time.time() - t0) / self.secs)
+            self.prog.update(self.step, self.lo + (self.hi - self.lo) * (1 - (1 - f) ** 2))
+
+    def __enter__(self):
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+        return self
+
+    def __exit__(self, *a):
+        self.stop.set()
+        self.th.join(2)
+
+
 # ---------------------------------------------------------------- audio (yt-dlp)
 def yt_cmd():
     deno = VPY.with_name("deno")
@@ -367,8 +427,9 @@ def pick_video(rows, artist, dur):
 
 def fetch_audio(artist, title, dur, work, prog=None):
     cmd, env = yt_cmd()
-    r = subprocess.run(cmd + ["--flat-playlist", "--print", "%(id)s\t%(duration)s\t%(channel)s\t%(title)s",
-                              f"ytsearch10:{artist} {title} audio"], capture_output=True, text=True, timeout=180, env=env)
+    with creep(prog or Progress(), "download", 0.06, 0.12, 12):
+        r = subprocess.run(cmd + ["--flat-playlist", "--print", "%(id)s\t%(duration)s\t%(channel)s\t%(title)s",
+                                  f"ytsearch10:{artist} {title} audio"], capture_output=True, text=True, timeout=180, env=env)
     rows = [l.split("\t") for l in r.stdout.splitlines() if l.count("\t") >= 3]
     vid = pick_video([tuple(x[:4]) for x in rows], artist, dur)
     if not vid:
@@ -468,7 +529,8 @@ def build_song(query, dest_root, timings=None, prog=None):
     if shutil.disk_usage(AI).free < DISK_FLOOR:
         raise RuntimeError("disk under 30 GB")
     prog.update("download", 0.02, force=True)
-    rec = step("resolve", lambda: pick_candidate(query, search_many(query)))
+    with creep(prog, "download", 0.02, 0.06, 15):
+        rec = step("resolve", lambda: pick_candidate(query, search_many(query)))
     if not rec:
         raise RuntimeError("no synced lyrics found for this request")
     artist, title = clean_record(set(norm(query).split()), rec)
@@ -484,7 +546,8 @@ def build_song(query, dest_root, timings=None, prog=None):
     try:
         src, vid = step("audio_download", lambda: fetch_audio(artist, title, dur, work, prog))
         prog.update("lyrics", 0.0, force=True)
-        r = step("lyrics_prep", lambda: subprocess.run([sys.executable, str(PRIO / "prep.py"), str(work), str(src), artist, title],
+        with creep(prog, "lyrics", 0.0, 0.95, 20):
+          r = step("lyrics_prep", lambda: subprocess.run([sys.executable, str(PRIO / "prep.py"), str(work), str(src), artist, title],
                                                        capture_output=True, text=True, timeout=600))
         if r.returncode or not (work / "lrclib.json").exists():
             raise RuntimeError("no duration-matched synced lyrics: " + (r.stdout.strip().splitlines() or ["?"])[-1])
@@ -563,9 +626,11 @@ def process_pending():
             with open(OD / "timings.jsonl", "a") as f:
                 f.write(json.dumps(dict(query=q, **info["timings"], ts=time.strftime("%F %T"))) + "\n")
             print(f"READY {folder.name} {info['timings']}", flush=True)
+            notify("Ready to sing", f"{info['artist']} - {info['title']}")
         except Exception as e:
             set_state(rows, rid, "failed", q, str(e), prog.step, prog.pct, 0)
             print(f"FAILED {q}: {e}", flush=True)
+            notify("Could not get a song", f"{q}: {friendly_reason(e)}")
         done += 1
 
 

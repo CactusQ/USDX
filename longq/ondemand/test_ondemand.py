@@ -123,6 +123,28 @@ class T(unittest.TestCase):
         od.write_suggest("x", error="boom")
         self.assertEqual(od.SUGGEST.read_text().splitlines()[1], "!boom")
 
+    def test_suggestions_keep_symbols_and_squeeze_spaces(self):
+        rs = [dict(artistName="Frank Ocean - Topic", trackName="Pink   White", duration=185, syncedLyrics="x"),
+              dict(artistName="Frank Ocean", trackName="Pink + White", duration=185, syncedLyrics="x"),
+              dict(artistName="Frank Ocean", trackName="Don't  Wanna Be", duration=100, syncedLyrics="x")]
+        got = od.suggestions("frank ocean", rs)
+        self.assertEqual([t for _, t, *_ in got], ["Pink + White", "Don't Wanna Be"])
+
+    def test_notify_never_raises_and_escapes(self):
+        calls = []
+        real = od.subprocess.run
+        od.subprocess.run = lambda cmd, **kw: calls.append(cmd)
+        try:
+            od.notify('x"y', 'a\\b "quoted"')
+        finally:
+            od.subprocess.run = real
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn('"quoted"', calls[0][2])
+
+    def test_friendly_reason_hides_internals(self):
+        self.assertEqual(od.friendly_reason("no synced lyrics found for this request"), "no synced lyrics")
+        self.assertEqual(od.friendly_reason("Traceback boom"), "something went wrong")
+
     def test_backfill_replaces_in_place_keeping_names(self):
         import tempfile, json
         import backfill as bf
