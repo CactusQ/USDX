@@ -1,7 +1,7 @@
 program odtest; // longq: unit asserts for ULongqOnDemand (headless, no game)
 {$MODE Delphi}
-uses SysUtils, ULongqOnDemand;
-var Fails: integer = 0; R: TLqOdReqs; S: TLqOdSugs; Q, E: UTF8String;
+uses SysUtils, Classes, ULongqOnDemand, ULongqVolume, ULongqState;
+var Fails: integer = 0; TL: TStringList; KK: UTF8String; LA, LB: double; R: TLqOdReqs; S: TLqOdSugs; Q, E: UTF8String;
 procedure Expect(Ok: boolean; const What: string);
 begin
   if Ok then WriteLn('PASS ', What) else begin WriteLn('FAIL ', What); Inc(Fails); end;
@@ -31,6 +31,55 @@ begin
   Expect(Pos('--suggest ''Bruno Mars''', LqOdSuggestCommand('Bruno  Mars')) > 0, 'spawn command');
   Expect(Pos(';', LqOdSuggestCommand('a; rm -rf x')) > 0, 'sanity: semicolon stays inside quotes');
   Expect(Pos('--suggest ''a; rm -rf x'' >', LqOdSuggestCommand('a; rm -rf x')) > 0, 'injection stays quoted');
+  // master volume (operator 2026-11-29: F11/F12, 5 % steps)
+  Expect(LqMasterStep(100, 1) = 100, 'master clamps at 100');
+  Expect(LqMasterStep(100, -1) = 95, 'master down 5');
+  Expect(LqMasterStep(0, -1) = 0, 'master clamps at 0');
+  Expect(LqMasterStep(63, 1) = 65, 'master snaps to the 5 grid when stepping up');
+  Expect(Abs(LqMasterAmp(50) - 0.5) < 0.0001, 'master amp is linear');
+  Expect(Abs(LqMasterAmp(100) - 1.0) < 0.0001, 'master amp full');
+  // loudness gain
+  Expect(Abs(LqLoudGainDb(-8.0, -0.5) - (-6.0)) < 0.0001, 'loud track is turned down to -14 LUFS');
+  Expect(Abs(LqLoudGainDb(-20.0, -9.0) - 6.0) < 0.0001, 'quiet track with headroom is lifted 6 dB');
+  Expect(Abs(LqLoudGainDb(-20.0, -3.0) - 2.0) < 0.0001, 'lift stops where the true peak reaches -1 dBTP');
+  Expect(Abs(LqLoudGainDb(-20.0, 0.5)) < 0.0001, 'quiet track already over the ceiling gets 0, not a cut');
+  Expect(Abs(LqLoudGainDb(-30.0, -30.0) - 9.0) < 0.0001, 'boost capped at 9 dB');
+  Expect(LqLoudParseLine('/a/b.mp3'#9'-9.5'#9'-0.3'#9'123', KK, LA, LB) and (KK = '/a/b.mp3') and (Abs(LA + 9.5) < 0.001), 'parse row');
+  Expect(not LqLoudParseLine('#comment'#9'1'#9'2', KK, LA, LB), 'parse skips comment');
+  Expect(not LqLoudParseLine('x'#9'bad'#9'2', KK, LA, LB), 'parse skips bad number');
+  TL := TStringList.Create;
+  TL.Add('/songs/loud.mp3'#9'-8.0'#9'-0.5'#9'1');
+  TL.Add('/songs/quiet.mp3'#9'-20.0'#9'-9.0'#9'1');
+  TL.Add('/songs/loud.mp3'#9'-10.0'#9'-0.5'#9'2');
+  TL.SaveToFile('/tmp/odtest_loudness.tsv');
+  TL.Free;
+  LqLoudSetTable('/tmp/odtest_loudness.tsv');
+  Expect(Abs(LqLoudGainAmp('/songs/quiet.mp3') - LqDbToAmp(6.0)) < 0.001, 'table lookup quiet');
+  Expect(Abs(LqLoudGainAmp('/songs/loud.mp3') - LqDbToAmp(-4.0)) < 0.001, 'newest row for a path wins');
+  Expect(LqLoudGainAmp('/songs/none.mp3') = 1.0, 'missing row = 0 dB');
+  Expect(Abs(LqLoudGainAmp('/other/root/songs/quiet.mp3') - LqDbToAmp(6.0)) < 0.001, 'folder/file tail matches under another prefix');
+  LqMasterPct := 50;
+  Expect(Abs(LqVolOutputAmp('/songs/none.mp3') - 0.5) < 0.0001, 'output amp = master x gain');
+  DeleteFile('/tmp/odtest_loudness.tsv');
+  TL := TStringList.Create; TL.Add('40'); TL.SaveToFile('/tmp/odtest_gv'); TL.Free;
+  LqMasterPct := 100;
+  Expect(LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 40), 'slider file read by content');
+  Expect(not LqMasterPoll('/tmp/odtest_gv'), 'unchanged content = no change');
+  TL := TStringList.Create; TL.Add('55'); TL.SaveToFile('/tmp/odtest_gv'); TL.Free;
+  Expect(LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 55), 'second write in the same second is seen');
+  TL := TStringList.Create; TL.Add('250'); TL.SaveToFile('/tmp/odtest_gv'); TL.Free;
+  Expect(LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 100), 'slider clamps to 100');
+  TL := TStringList.Create; TL.Add('junk'); TL.SaveToFile('/tmp/odtest_gv'); TL.Free;
+  Expect(not LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 100), 'junk keeps the last value');
+  DeleteFile('/tmp/odtest_gv');
+  // transport state file
+  Expect(LqStateJson('sing', true, '/a/"b".txt', 12.34, 100, 90) =
+    '{"screen":"sing","playing":true,"song":"/a/\"b\".txt","pos_s":12.3,"ts":100,"last_input_ts":90,"pid":' + IntToStr(GetProcessID) + '}', 'state json');
+  LqStateSetPath('/tmp/odtest_state.json');
+  LqStateWrite('menu', false, '', 0, true);
+  Expect(FileExists('/tmp/odtest_state.json') and not FileExists('/tmp/odtest_state.json.tmp'), 'state written atomically');
+  LqStateRemove;
+  Expect(not FileExists('/tmp/odtest_state.json'), 'state removed');
   WriteLn('unit fails=', Fails);
   if Fails > 0 then Halt(1);
 end.

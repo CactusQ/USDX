@@ -28,6 +28,12 @@ function LqOdGameSubmit(const Query: UTF8String): boolean;
 function LqOdGameStatusText(const R: TLqOdReq): UTF8String;
 { the query the user typed -> the artist - title shown to him }
 function LqOdGameShowName(const R: TLqOdReq): UTF8String;
+{ short right-hand text of a row: '42% · ~35 s' / 'Queued' / 'Ready' / 'Failed' }
+function LqOdGameCompact(const R: TLqOdReq): UTF8String;
+{ the request that belongs to a downloadable song (query 'Artist - Title'), or -1 }
+function LqOdGameFind(const Reqs: TLqOdReqs; const Query: UTF8String): integer;
+{ the "N new" dot on the corner pill goes away once the Downloads list was opened }
+procedure LqOdGameMarkSeen;
 { filled bar }
 procedure LqOdGameDrawBar(X, Y, W, H: single; Pct: integer);
 
@@ -35,24 +41,31 @@ implementation
 
 uses
   Classes,
+  DateUtils,
+  Math,
   SysUtils,
   sdl2,
   UDisplay,
   UGraphic,
+  UIni,
   UMenu,
+  ULongqState,
+  ULongqVolume,
+  UMusic,
   URenderer,
   USongs,
   UText;
 
 const
   POLL_MS      = 250;
-  TOAST_MS     = 7000;
-  MAX_TRIES    = 120;   // 30 s of retries for a live add that cannot run yet (not on the song screen)
+  TOAST_MS     = 4000;
+  MAX_TRIES    = 7200;  // 30 min of retries for a live add that cannot run yet (not on the song screen)
 
 type
   TPendingAdd = record
     Id, Txt: UTF8String;
     Tries: integer;
+    Told: boolean;   // the Ready toast was shown already
   end;
 
 var
@@ -62,9 +75,12 @@ var
   Handled: TStringList;       // request ids already dealt with (live-added or seen as already listed)
   Pending: array of TPendingAdd;
   Toasts: TStringList;
-  ToastUntil: cardinal;
   NextPoll: cardinal;
   FirstPoll: boolean = true;
+  EvAge: longint = -2;
+  EvSeen: integer = -1;       // event rows already turned into toasts (kept in events.seen: survives a restart)
+  Unseen: integer = 0;
+  ToastStart: array of cardinal;
 
 function SongNameFromTxt(const Txt: UTF8String): UTF8String;
 var
@@ -98,6 +114,27 @@ begin
     if R.Eta > 0 then
       Result := Result + '  about ' + LqOdFmtEta(R.Eta);
   end;
+end;
+
+function LqOdGameCompact(const R: TLqOdReq): UTF8String;
+begin
+  if R.Status = 'ready' then
+    Result := 'Ready'
+  else if R.Status = 'failed' then
+    Result := 'Failed'
+  else if (R.Status = 'queued') and (R.Pct <= 0) then
+    Result := 'Queued'
+  else
+  begin
+    Result := IntToStr(R.Pct) + '%';
+    if R.Eta > 0 then
+      Result := Result + ' · ~' + LqOdFmtEta(R.Eta);
+  end;
+end;
+
+function LqOdGameFind(const Reqs: TLqOdReqs; const Query: UTF8String): integer;
+begin
+  Result := LqOdFindReq(Reqs, Query);
 end;
 
 function LqOdGameActive: integer;
@@ -185,8 +222,102 @@ begin
 end;
 
 procedure AddToast(const Text: UTF8String);
+var
+  N: integer;
 begin
   Toasts.Add(Text);
+  N := Length(ToastStart);
+  SetLength(ToastStart, N + 1);
+  ToastStart[N] := 0; // starts counting when it is first drawn (never while singing)
+end;
+
+procedure LqOdGameMarkSeen;
+begin
+  Unseen := 0;
+end;
+
+function ReadTextFile(const Path: UTF8String): TStringList;
+begin
+  Result := TStringList.Create;
+  try
+    Result.LoadFromFile(Path);
+  except
+    Result.Clear;
+  end;
+end;
+
+{ events.tsv: "epoch TAB id TAB ready|failed TAB text", appended by the worker. A row that was not turned into a toast yet
+  (game closed, or singing) shows at the next calm moment; events.seen holds how many rows are done. }
+procedure PollEvents;
+var
+  Path: UTF8String;
+  Age: longint;
+  L, P: TStringList;
+  I: integer;
+  Ep: int64;
+  Nowx: int64;
+begin
+  Path := LqOdDir + '/events.tsv';
+  Age := FileAge(Path);
+  if Age = EvAge then
+    Exit;
+  EvAge := Age;
+  if Age = -1 then
+    Exit;
+  L := ReadTextFile(Path);
+  try
+    if EvSeen < 0 then
+    begin
+      EvSeen := L.Count; // first run ever: do not replay history
+      P := ReadTextFile(LqOdDir + '/events.seen');
+      try
+        if P.Count > 0 then
+          EvSeen := StrToIntDef(Trim(P[0]), L.Count);
+      finally
+        P.Free;
+      end;
+    end;
+    Nowx := DateTimeToUnix(Now, false);
+    for I := EvSeen to L.Count - 1 do
+    begin
+      P := TStringList.Create;
+      try
+        P.Delimiter := #9;
+        P.StrictDelimiter := true;
+        P.DelimitedText := L[I];
+        if P.Count >= 4 then
+        begin
+          Ep := StrToInt64Def(P[0], 0);
+          if Nowx - Ep < 86400 then
+          begin
+            if P[2] = 'ready' then
+              AddToast('Ready: ' + P[3])
+            else
+              AddToast('Could not get: ' + P[3]);
+            Inc(Unseen);
+          end;
+        end;
+      finally
+        P.Free;
+      end;
+    end;
+    if L.Count <> EvSeen then
+    begin
+      EvSeen := L.Count;
+      P := TStringList.Create;
+      try
+        P.Add(IntToStr(EvSeen));
+        try
+          P.SaveToFile(LqOdDir + '/events.seen');
+        except
+        end;
+      finally
+        P.Free;
+      end;
+    end;
+  finally
+    L.Free;
+  end;
 end;
 
 procedure QueueAdd(const R: TLqOdReq);
@@ -198,6 +329,7 @@ begin
   Pending[N].Id := R.Id;
   Pending[N].Txt := R.Info;
   Pending[N].Tries := 0;
+  Pending[N].Told := false;
 end;
 
 procedure NoticeReqs;
@@ -220,8 +352,6 @@ begin
     else if R.Status = 'failed' then
     begin
       Handled.Add(R.Id + ' ' + R.Status);
-      if not FirstPoll then
-        AddToast('Could not get: ' + R.Query);
     end;
   end;
   FirstPoll := false;
@@ -245,17 +375,13 @@ begin
       try
         if ScreenSong.LongqAddSongLive(Pending[I].Txt) then
         begin
-          AddToast('Ready: ' + SongNameFromTxt(Pending[I].Txt));
           Done := true;
         end;
       except
         // never let a failed live add take the game down; the next start finds the song by folder scan
-        AddToast('Ready: ' + SongNameFromTxt(Pending[I].Txt) + '  (restart to list it)');
         Done := true;
       end;
-    end
-    else if (Display <> nil) and (Display.CurrentScreen <> @ScreenSing) and (Pending[I].Tries = 0) then
-      AddToast('Ready: ' + SongNameFromTxt(Pending[I].Txt) + '  (shows up in the song list)');
+    end;
     if not Done then
     begin
       Inc(Pending[I].Tries);
@@ -285,61 +411,127 @@ end;
 procedure DrawOverlay;
 var
   Rows: TLqOdReqs;
-  I: integer;
+  I, N, Y: integer;
   S: UTF8String;
   W: single;
-  OnSing, JumptoOpen: boolean;
+  JumptoOpen: boolean;
 begin
-  OnSing := (Display <> nil) and (Display.CurrentScreen = @ScreenSing);
-  if OnSing then
+  // never while singing (operator 2026-11-29 "never distract from game"): events wait in the queue
+  if (Display <> nil) and (Display.CurrentScreen = @ScreenSing) then
     Exit;
   JumptoOpen := (ScreenSongJumpto <> nil) and ScreenSongJumpto.Visible;
   Renderer.DepthTest := false;
   SetFontFamily(0);
   SetFontStyle(ftRegular);
   SetFontItalic(false);
-  SetFontSize(21);
-  // toast: newest message, a few seconds
-  if (Toasts.Count > 0) and (ToastUntil = 0) then
-    ToastUntil := SDL_GetTicks + TOAST_MS;
-  if Toasts.Count > 0 then
+  SetFontSize(15);
+  Y := 4;
+  // slim pill, top right, small and see-through: running request, or the "N new" dot after an unseen result
+  S := '';
+  if not JumptoOpen then
   begin
-    S := Toasts[0];
-    W := TextWidth(S) + 28;
-    Renderer.DrawQuad(400 - W / 2, 548, 0.98, W, 34, 0.1, 0.45, 0.2, 0.92);
-    SetFontColor(1, 1, 1, 1);
-    SetFontPos(400 - W / 2 + 14, 553);
-    PrintText(S);
-    if SDL_GetTicks > ToastUntil then
-    begin
-      Toasts.Delete(0);
-      ToastUntil := 0;
-    end;
-  end
-  else if not JumptoOpen then
-  begin
-    // mini progress for the request being built (the search panel shows its own list)
     Rows := LqOdGameRequests;
     for I := 0 to High(Rows) do
       if Rows[I].Status = 'working' then
       begin
-        S := 'Getting ' + Rows[I].Query + '  ' + IntToStr(Rows[I].Pct) + '%';
-        W := TextWidth(S) + 28;
-        Renderer.DrawQuad(400 - W / 2, 548, 0.98, W, 40, 0, 0, 0, 0.8);
-        SetFontColor(1, 1, 1, 1);
-        SetFontPos(400 - W / 2 + 14, 551);
-        PrintText(S);
-        LqOdGameDrawBar(400 - W / 2 + 14, 577, W - 28, 5, Rows[I].Pct);
+        S := Rows[I].Query;
+        if Length(S) > 28 then
+          S := Copy(S, 1, 26) + '..';
+        S := S + '  ' + LqOdGameCompact(Rows[I]);
         Break;
       end;
+    if (S = '') and (Unseen > 0) then
+      S := '* ' + IntToStr(Unseen) + ' new';
+    if S <> '' then
+    begin
+      W := TextWidth(S) + 16;
+      Renderer.DrawQuad(796 - W, Y, 0.98, W, 20, 0, 0, 0, 0.45);
+      SetFontColor(1, 1, 1, 0.9);
+      SetFontPos(796 - W + 8, Y + 2);
+      PrintText(S);
+      Y := Y + 24;
+    end;
+  end;
+  // toasts: small, top right, stacked (max 3), about 4 s each, never block input
+  N := Toasts.Count;
+  if N > 3 then
+    N := 3;
+  SetFontSize(17);
+  for I := 0 to N - 1 do
+  begin
+    if ToastStart[I] = 0 then
+      ToastStart[I] := SDL_GetTicks;
+    S := Toasts[I];
+    if Length(S) > 44 then
+      S := Copy(S, 1, 42) + '..';
+    W := TextWidth(S) + 20;
+    Renderer.DrawQuad(796 - W, Y, 0.98, W, 24, 0.1, 0.45, 0.2, 0.85);
+    SetFontColor(1, 1, 1, 1);
+    SetFontPos(796 - W + 10, Y + 3);
+    PrintText(S);
+    Y := Y + 28;
+  end;
+  I := 0;
+  while I < Min(N, Toasts.Count) do
+  begin
+    if (ToastStart[I] <> 0) and (SDL_GetTicks - ToastStart[I] > TOAST_MS) then
+    begin
+      Toasts.Delete(I);
+      Move(ToastStart[I + 1], ToastStart[I], (High(ToastStart) - I) * SizeOf(cardinal));
+      SetLength(ToastStart, Length(ToastStart) - 1);
+      Dec(N);
+    end
+    else
+      Inc(I);
   end;
   Renderer.DepthTest := true;
+end;
+
+procedure WriteGameState;
+var
+  Scr: string;
+  Playing: boolean;
+  SongP: UTF8String;
+  Pos: double;
+  Pl: IAudioPlayback;
+begin
+  Scr := 'menu';
+  Playing := false;
+  SongP := '';
+  Pos := 0;
+  if (Display <> nil) and (Display.CurrentScreen <> nil) then
+  begin
+    if Display.CurrentScreen = @ScreenSing then
+    begin
+      Scr := 'sing';
+      Playing := not ScreenSing.Paused;
+    end
+    else if Display.CurrentScreen = @ScreenScore then
+      Scr := 'score'
+    else if Display.CurrentScreen = @ScreenSong then
+      Scr := 'songselect';
+  end;
+  try
+    if (Scr <> 'menu') and (CatSongs.Selected >= 0) and (CatSongs.Selected <= High(CatSongs.Song)) and
+       (not CatSongs.Song[CatSongs.Selected].Main) and Assigned(CatSongs.Song[CatSongs.Selected].Path) then
+      SongP := CatSongs.Song[CatSongs.Selected].Path.Append(CatSongs.Song[CatSongs.Selected].FileName).ToUTF8;
+    if Scr = 'sing' then
+    begin
+      Pl := AudioPlayback();
+      if Assigned(Pl) then
+        Pos := Pl.Position;
+    end;
+  except
+    SongP := '';
+  end;
+  LqStateWrite(Scr, Playing, SongP, Pos);
 end;
 
 procedure LqOdGameFrame;
 var
   Now: cardinal;
 begin
+  WriteGameState;
   Now := SDL_GetTicks;
   if Now >= NextPoll then
   begin
@@ -351,8 +543,9 @@ begin
     end;
     DropOptimistic;
     RunPending;
+    PollEvents;
   end;
-  if (Toasts.Count > 0) or (LqOdGameActive > 0) then
+  if (Toasts.Count > 0) or (LqOdGameActive > 0) or (Unseen > 0) then
     DrawOverlay;
 end;
 

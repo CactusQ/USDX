@@ -274,7 +274,7 @@ begin
 
   for ButtonID := 0 to High(fTagRow) do
   begin
-    fTagRow[ButtonID] := AddText(Theme.SongJumpto.TextFound.X, Theme.SongJumpto.TextFound.Y + 30 + 24 * ButtonID,
+    fTagRow[ButtonID] := AddText(Theme.SongJumpto.ButtonSearchText.X + 6, Theme.SongJumpto.TextFound.Y + 40 + 24 * ButtonID,
       0, 0, 20, 1, 1, 1, '');
     Text[fTagRow[ButtonID]].Visible := false;
   end;
@@ -302,7 +302,9 @@ end;
 procedure TScreenSongJumpto.UpdateTagRows;
 var
   Q: UTF8String;
-  I: integer;
+  I, K, NHits, NKnown, NPop: integer;
+  GNames: TLqTagArray;
+  GCounts: TLqCountArray;
 begin
   Q := Button[0].Text[0].Text;
   Q := Copy(Q, LastDelimiter(' ', Q) + 1, Length(Q));
@@ -311,25 +313,51 @@ begin
   SetLength(fFilterChips, 0);
   if Q = '' then
   begin
-    // longq (operator 2026-11-29): empty box shows the 10 biggest genres with their song counts, 10th row
-    // "All genres" when there are more; popularity chips stay hidden (they broke the search).
-    CatSongs.LongqTagSuggest('', MaxInt, fTagNames, fTagCounts, true);
-    if Length(fTagNames) > 10 then
+    // longq (operator 2026-11-29 17:10, newest): empty box shows popularity FIRST ("Biggest hits" 80+, "Well-known"
+    // 60+, friendly names only), then the 10 biggest genres with their counts, 10th row "All genres" when there
+    // are more. Supersedes "popularity chips hidden" (15:58).
+    NHits := 0;
+    NKnown := 0;
+    for I := 0 to High(CatSongs.Song) do
+      if not CatSongs.Song[I].Main then
+      begin
+        if CatSongs.Song[I].LongqPop >= 80 then Inc(NHits);
+        if CatSongs.Song[I].LongqPop >= 60 then Inc(NKnown);
+      end;
+    CatSongs.LongqTagSuggest('', MaxInt, GNames, GCounts, true);
+    if Length(GNames) > 10 then
     begin
-      SetLength(fTagNames, 10);
-      SetLength(fTagCounts, 9);
-      fTagNames[9] := 'All genres...';
-      SetLength(fFilterChips, 10);
-      for I := 0 to 8 do
-        fFilterChips[I] := LqTagChip('Genre_' + fTagNames[I]);
-      fFilterChips[9] := '#Genre_';
-    end
-    else
-    begin
-      SetLength(fFilterChips, Length(fTagNames));
-      for I := 0 to High(fTagNames) do
-        fFilterChips[I] := LqTagChip('Genre_' + fTagNames[I]);
+      SetLength(GNames, 10);
+      SetLength(GCounts, 9);
+      GNames[9] := 'All genres...';
     end;
+    NPop := 0;
+    if NHits > 0 then Inc(NPop);
+    if NKnown > NHits then Inc(NPop);
+    SetLength(fTagNames, NPop + Length(GNames));
+    SetLength(fTagCounts, NPop + Length(GCounts));
+    SetLength(fFilterChips, NPop + Length(GNames));
+    K := 0;
+    if NHits > 0 then
+    begin
+      fTagNames[K] := 'Biggest hits'; fTagCounts[K] := NHits; fFilterChips[K] := '#Popularity_Hits'; Inc(K);
+    end;
+    if NKnown > NHits then
+    begin
+      fTagNames[K] := 'Well-known'; fTagCounts[K] := NKnown; fFilterChips[K] := '#Popularity_Popular'; Inc(K);
+    end;
+    for I := 0 to High(GNames) do
+    begin
+      fTagNames[K + I] := GNames[I];
+      if I < Length(GCounts) then
+      begin
+        fTagCounts[K + I] := GCounts[I];
+        fFilterChips[K + I] := LqTagChip('Genre_' + GNames[I]);
+      end
+      else
+        fFilterChips[K + I] := '#Genre_';
+    end;
+    SetLength(fTagCounts, Length(fTagNames) - 1 + Ord(Length(GNames) = Length(GCounts)));
   end
   else if Pos('#genre_', LowerCase(Q)) = 1 then
   begin
@@ -473,13 +501,12 @@ begin
 end;
 
 procedure TScreenSongJumpto.BuildSubRows;
-const
-  GROUP_HEAD: array[0..2] of char = ('A', 'T', 'M');
 var
-  G, I, N: integer;
+  G, I, N, J, CntA, CntT: integer;
   Reqs: TLqOdReqs;
-  Lab, Head, Name: UTF8String;
+  Lab, Head, Name, Key: UTF8String;
   First: boolean;
+  Grp: char;
 
   procedure Add(Kind, Idx: integer; const Text, Stat: UTF8String; Pct: integer);
   begin
@@ -503,19 +530,49 @@ begin
   SetLength(fRowStat, 0);
   SetLength(fRowPct, 0);
   Reqs := LqOdGameRequests;
+  // running and queued requests first, so they stay in view (operator 2026-11-29: a "Downloads" header with nothing
+  // under it); finished ones only count when they are still recent
+  if Length(Reqs) > 0 then
+  begin
+    Add(RK_HEAD, 0, 'Downloads', '', -1);
+    for I := 0 to High(Reqs) do
+    begin
+      if Reqs[I].Status = 'ready' then
+        J := 100
+      else if Reqs[I].Status = 'failed' then
+        J := 0
+      else
+        J := Reqs[I].Pct;
+      Add(RK_REQ, I, LqOdGameShowName(Reqs[I]), LqOdGameCompact(Reqs[I]), J);
+      if Reqs[I].Status = 'ready' then
+        fRowIdx[High(fRowIdx)] := -1; // fully lit
+    end;
+  end;
+  CntA := 0;
+  CntT := 0;
+  for I := 0 to High(fSugs) do
+    if fSugs[I].Group = 'A' then
+      Inc(CntA)
+    else if fSugs[I].Group = 'T' then
+      Inc(CntT);
   if (fSugState = 2) and (LqOdQueryKey(fSugKey) = fWantKey) then
     for G := 0 to 2 do
     begin
+      Grp := 'A';
+      if G = 1 then Grp := 'T';
+      if G = 2 then Grp := 'M';
+      if (Grp = 'T') and (CntA >= 3) then
+        Continue; // an artist query also finds songs that merely carry that name as title: noise
       First := true;
       for I := 0 to High(fSugs) do
-        if fSugs[I].Group = GROUP_HEAD[G] then
+        if fSugs[I].Group = Grp then
         begin
           if First then
           begin
             First := false;
             case G of
-              0: Head := 'Artist: ' + fSugs[I].Artist;
-              1: Head := 'Title: ' + fSugs[I].Title;
+              0: Head := 'Songs by ' + fSugs[I].Artist;
+              1: Head := 'Songs called "' + LqOdCleanQuery(fSugKey) + '"';
             else
               Head := 'More matches';
             end;
@@ -523,24 +580,27 @@ begin
           end;
           Lab := '';
           if fSugs[I].VerLabel <> '' then
-            Lab := ' [' + fSugs[I].VerLabel + ']';
+            Lab := ' (' + fSugs[I].VerLabel + ')';
           Name := fSugs[I].Artist + ' - ' + fSugs[I].Title + Lab;
           Add(RK_SONG, I, Name, LqOdFmtSecs(fSugs[I].Secs), -1);
-          if LqOdFindReq(Reqs, fSugs[I].Artist + ' - ' + fSugs[I].Title) >= 0 then
-            fRowStat[High(fRowStat)] := 'requested';
+          // already requested: the row itself becomes the progress bar
+          Key := fSugs[I].Artist + ' - ' + fSugs[I].Title;
+          if fSugs[I].VerLabel <> '' then
+            Key := Key + ' (' + fSugs[I].VerLabel + ')';
+          J := LqOdGameFind(Reqs, Key);
+          if J >= 0 then
+          begin
+            fRowStat[High(fRowStat)] := LqOdGameCompact(Reqs[J]);
+            if Reqs[J].Status = 'ready' then
+              fRowPct[High(fRowPct)] := 100
+            else if Reqs[J].Status = 'failed' then
+              fRowPct[High(fRowPct)] := 0
+            else
+              fRowPct[High(fRowPct)] := Reqs[J].Pct;
+            fRowIdx[High(fRowIdx)] := I + 100000; // marks "requested": Enter does nothing
+          end;
         end;
     end;
-  if Length(Reqs) > 0 then
-  begin
-    Add(RK_HEAD, 0, 'Downloads', '', -1);
-    for I := 0 to High(Reqs) do
-    begin
-      if Reqs[I].Status = 'working' then
-        Add(RK_REQ, I, LqOdGameShowName(Reqs[I]), LqOdGameStatusText(Reqs[I]), Reqs[I].Pct)
-      else
-        Add(RK_REQ, I, LqOdGameShowName(Reqs[I]), LqOdGameStatusText(Reqs[I]), -1);
-    end;
-  end;
   if Length(fRowKind) = 0 then
     Add(RK_NOTE, 0, 'Nothing to show', '', -1);
   if (fTagSel < 0) or (fTagSel >= Length(fRowKind)) or (not SelectableRow(fTagSel)) then
@@ -552,6 +612,7 @@ end;
 
 procedure TScreenSongJumpto.OpenSub;
 begin
+  LqOdGameMarkSeen; // the "N new" dot is cleared once the Downloads list was opened
   fSubMenu := true;
   fTagSel := -1;
   BuildSubRows;
@@ -575,6 +636,7 @@ begin
     RK_CHIP: ApplyTag(fRowIdx[fTagSel]); // picked tag becomes a filter chip, search stays open
     RK_DOWNLOAD, RK_REQUESTS: OpenSub;
     RK_SONG:
+      if fRowIdx[fTagSel] < 100000 then
       begin
         Sg := fSugs[fRowIdx[fTagSel]];
         if Sg.VerLabel <> '' then
@@ -673,13 +735,36 @@ begin
   UpdateTagRows;
 end;
 
+{ S cut (at a character boundary) and closed with ".." so it is at most MaxW wide in the panel font }
+function FitText(const S: UTF8String; MaxW: single): UTF8String;
+var
+  T: UTF8String;
+begin
+  SetFontFamily(0);
+  SetFontStyle(ftRegular);
+  SetFontItalic(false);
+  SetFontSize(20);
+  Result := S;
+  if TextWidth(Result) <= MaxW then
+    Exit;
+  T := S;
+  while (Length(T) > 1) and (TextWidth(T + '..') > MaxW) do
+  begin
+    Delete(T, Length(T), 1);
+    while (Length(T) > 1) and ((Byte(T[Length(T)]) and $C0) = $80) do
+      Delete(T, Length(T), 1);
+  end;
+  Result := TrimRight(T) + '..';
+end;
+
 function TScreenSongJumpto.Draw: boolean;
 const
   ROW_H = 24;
 var
-  I, FirstRow, RowCount, Entry, PanelW: integer;
-  X, Y, StatX: single;
-  S: UTF8String;
+  I, FirstRow, RowCount, Entry: integer;
+  PX, PY, PW, RX, RW, RY, StatW, Fill: single;
+  S, St: UTF8String;
+  Lit: boolean;
 begin
   Renderer.ClearFrameBuffer(CLEAR_DEPTH);
   for I := 0 to High(fTagRow) do
@@ -687,6 +772,9 @@ begin
   Result := inherited Draw;
   PollSuggest;
   BuildRows;
+  // the header top left shows the whole current query (the song screen resets it on its own after a refilter)
+  if Length(Button[0].Text[0].Text) > 0 then
+    ScreenSong.ShowCatTLCustom(Format(Theme.SongJumpto.CatText, [LqQueryLabel(Button[0].Text[0].Text)]));
   if Length(fRowKind) = 0 then
     Exit;
   RowCount := Length(fRowKind);
@@ -695,22 +783,47 @@ begin
   FirstRow := 0;
   if fTagSel >= RowCount then
     FirstRow := fTagSel - RowCount + 1;
-  if fSubMenu then
-    PanelW := 560
-  else
-    PanelW := 340;
-  X := Theme.SongJumpto.TextFound.X - 8;
-  Y := Theme.SongJumpto.TextFound.Y + 26;
-  Renderer.DrawQuad(X, Y, 0.98, PanelW, ROW_H * RowCount + 8, 0, 0, 0, 0.85);
+  // one panel: same x and width as the search box, directly under it, inside the screen
+  PX := Theme.SongJumpto.ButtonSearchText.X - 5;
+  PW := Theme.SongJumpto.ButtonSearchText.W + 10;
+  PY := Theme.SongJumpto.TextFound.Y + 35;
   Renderer.DepthTest := false;
-  StatX := X + PanelW - 190;
+  Renderer.DrawQuad(PX, PY, 0.98, PW, ROW_H * RowCount + 8, 0, 0, 0, 0.88);
+  RX := PX + 4;
+  RW := PW - 8;
   for I := 0 to RowCount - 1 do
   begin
     Entry := FirstRow + I;
-    S := fRowText[Entry];
-    if fSubMenu and (fRowKind[Entry] in [RK_SONG, RK_REQ]) and (Length(S) > 38) then
-      S := Copy(S, 1, 36) + '..';
+    RY := PY + 4 + ROW_H * I;
+    St := fRowStat[Entry];
+    // a request row lights up left to right with its progress; ready = fully lit
+    Lit := (fRowPct[Entry] >= 0) and (fRowKind[Entry] in [RK_REQ, RK_SONG]);
+    if Entry = fTagSel then
+      Renderer.DrawQuad(RX, RY, 0.981, RW, ROW_H - 2, 1, 0.85, 0.2, 0.22);
+    if Lit then
+    begin
+      Renderer.DrawQuad(RX, RY, 0.982, RW, ROW_H - 2, 1, 1, 1, 0.10);
+      if fRowPct[Entry] >= 100 then
+        Renderer.DrawQuad(RX, RY, 0.983, RW, ROW_H - 2, 0.15, 0.65, 0.30, 0.85)
+      else if fRowPct[Entry] > 0 then
+      begin
+        Fill := RW * fRowPct[Entry] / 100;
+        Renderer.DrawQuad(RX, RY, 0.983, Fill, ROW_H - 2, 0.20, 0.60, 0.35, 0.60);
+      end;
+    end;
+    // right-hand text first (it decides how much room the name has)
+    StatW := 0;
+    if St <> '' then
+    begin
+      SetFontFamily(0);
+      SetFontStyle(ftRegular);
+      SetFontItalic(false);
+      SetFontSize(18);
+      StatW := TextWidth(St);
+    end;
+    S := FitText(fRowText[Entry], RW - 12 - StatW - 10);
     Text[fTagRow[I]].Text := S;
+    Text[fTagRow[I]].Y := RY + 1;
     if Entry = fTagSel then
     begin
       Text[fTagRow[I]].ColR := 1; Text[fTagRow[I]].ColG := 0.85; Text[fTagRow[I]].ColB := 0.2;
@@ -725,24 +838,19 @@ begin
     end;
     Text[fTagRow[I]].Visible := true;
     Text[fTagRow[I]].Draw;
-    if fSubMenu and (fRowStat[Entry] <> '') then
+    if St <> '' then
     begin
       SetFontFamily(0);
       SetFontStyle(ftRegular);
       SetFontItalic(false);
-      SetFontSize(19);
+      SetFontSize(18);
       if Entry = fTagSel then
         SetFontColor(1, 0.85, 0.2, 1)
       else
-        SetFontColor(0.75, 0.75, 0.75, 1);
-      if fRowKind[Entry] = RK_REQ then
-        SetFontPos(StatX, Y + 4 + ROW_H * I + 0)
-      else
-        SetFontPos(X + PanelW - 80, Y + 4 + ROW_H * I);
-      PrintText(fRowStat[Entry]);
+        SetFontColor(0.9, 0.9, 0.9, 1);
+      SetFontPos(RX + RW - StatW - 6, RY + 3);
+      PrintText(St);
     end;
-    if fSubMenu and (fRowPct[Entry] >= 0) then
-      LqOdGameDrawBar(X + 12, Y + 4 + ROW_H * I + 21, PanelW - 24, 3, fRowPct[Entry]);
   end;
   Renderer.DepthTest := true;
 end;
@@ -751,7 +859,10 @@ procedure TScreenSongJumpto.SetTextFound(Count: cardinal);
 begin
   if (Count = 0) then
   begin
-    Text[0].Text := Theme.SongJumpto.NoSongsFound;
+    if LqOdCleanQuery(Button[0].Text[0].Text) <> '' then
+      Text[0].Text := 'Not in your library: download below'
+    else
+      Text[0].Text := Theme.SongJumpto.NoSongsFound;
     if (Length(Button[0].Text[0].Text) = 0) then
       ScreenSong.HideCatTL
     else
