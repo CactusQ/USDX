@@ -685,24 +685,11 @@ end;
 // Method for input parsing. If false is returned, GetNextWindow
 // should be checked to know the next window to load;
 function LongqCardTags(S: TSong; const YearText: UTF8String): UTF8String;
-// longq (operator 2026-11-29 "only 1 primary genre, rest can be tagged hidden"): the card shows the year and ONE
-// primary genre; playlist/category tags (Karaoke Top 100, Gen Z, ...) stay searchable but are never drawn, so the
-// line no longer runs under the video/medley icons.
-var
-  Primary: UTF8String;
+// longq (operator 2026-11-29 16:40 "or no genre at all, unnecessary"): the card shows the YEAR only. Genres and
+// playlist tags stay searchable but are never drawn: any extra text ran under the video/medley icons (X 310-335,
+// centred year text at X 400 in the Deluxe roulette).
 begin
   Result := YearText;
-  Primary := Trim(S.Genre);
-  if (Primary = '') and (Length(S.LongqTags) > 0) then
-    Primary := S.LongqTags[0];
-  if Pos(',', Primary) > 0 then
-    Primary := Trim(Copy(Primary, 1, Pos(',', Primary) - 1));
-  if Primary = '' then
-    Exit;
-  if Result = '' then
-    Result := Primary
-  else
-    Result := Result + '  |  ' + Primary;
 end;
 
 function TScreenSong.ParseInput(PressedKey: cardinal; CharCode: UCS4Char; PressedDown: boolean): boolean;
