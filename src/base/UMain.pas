@@ -525,6 +525,28 @@ begin
             end;
           end;
 
+          // longq (operator 2026-11-29): F11 toggles fullscreen in every screen (same as Alt+Enter).
+          // Takes F11 away from the party name templates (F1..F10 still work there).
+          if (Event.type_ = SDL_KEYDOWN) and (Event.key.keysym.sym = SDLK_F11) then
+          begin
+            if SwitchVideoMode(Mode_Fullscreen) = Mode_Fullscreen then Ini.FullScreen := 1
+            else Ini.FullScreen := 0;
+            Ini.Save();
+            Display.SetCursor;
+            Break;
+          end;
+
+          // longq (operator 2026-11-29): F12 shows/hides the Karaoke FX console (reverb/echo on the
+          // Apollo mic, ~/Music/LiveVocal/karaokefx.py). It polls for this marker file.
+          if (Event.type_ = SDL_KEYDOWN) and (Event.key.keysym.sym = SDLK_F12) then
+          begin
+            try
+              FileClose(FileCreate(GetEnvironmentVariable('HOME') + '/Music/LiveVocal/karaokefx.toggle'));
+            except
+            end;
+            Break;
+          end;
+
           // remap the "keypad enter" key to the "standard enter" key
           if (Event.key.keysym.sym = SDLK_KP_ENTER) then Event.key.keysym.sym := SDLK_RETURN;
 
