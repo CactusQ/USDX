@@ -18,13 +18,18 @@ H=$(date +%H); H=${H#0}
 if [ "${USDX_GUI_NOW:-}" != 1 ] && { [ "$H" -ge 9 ] || [ "$H" -lt 1 ]; }; then
   echo "hidden_test.sh: refused, it is $(date +%H:%M); game test runs only 01:00-09:00 (operator rule 2026-11-10)" >&2; exit 75
 fi
-LIVE_CFG="$HOME/Library/Application Support/UltraStarDeluxe2026.2.0/config.ini"
+LIVE_DATA="$HOME/Library/Application Support/UltraStarDeluxe2026.2.0"
+LIVE_CFG="$LIVE_DATA/config.ini"
 RC_ALL=0
 for SONG_DIR in "$@"; do
   NAME="UltraStarDeluxe-hidden-test-$$"
   DATA="$HOME/Library/Application Support/$NAME"; LOGD="$HOME/Library/Logs/$NAME"
   WORK="$(mktemp -d -t usdx-hidden)"
   mkdir -p "$WORK/songs" "$DATA" && ln -s "$SONG_DIR" "$WORK/songs/$(basename "$SONG_DIR")"
+  if [ "${LONGQ_AUTOTEST_LIVE_THEME:-}" = 1 ]; then
+    cp -R "$LIVE_DATA/themes" "$DATA/themes" || exit 1
+    cp -R "$LIVE_DATA/languages" "$DATA/languages" || exit 1
+  fi
   python3 - "$LIVE_CFG" "$WORK/config.ini" <<'PY'
 import sys, re, os
 src, dst = sys.argv[1:]
@@ -55,10 +60,21 @@ PY
   PID=$!
   for _ in $(seq 1 "${TIMEOUT:-240}"); do kill -0 $PID 2>/dev/null || break; sleep 1; done
   if kill -0 $PID 2>/dev/null; then echo "TIMEOUT, killing"; kill $PID; sleep 2; kill -9 $PID 2>/dev/null; RC=124; else wait $PID; RC=$?; fi
+  if [ "$RC" = 0 ] && [ -n "${LONGQ_AUTOTEST_SCORE_TRANSITION:-}" ] &&
+     ! grep -q 'CHECK post-score transition PASS' "$LOGD/Error.log"; then
+    echo "FAIL: missing post-score transition result" >&2
+    RC=4
+  fi
   { [ -s "$LOGD/Error.log" ] && cat "$LOGD/Error.log" || cat "$WORK/stdout.log"; } 2>/dev/null | grep -a 'AUTOTEST\|cover viz' | sed 's/^.*AUTOTEST /  /'
   echo "  exit=$RC"
   [ "$RC" = 0 ] || RC_ALL=$RC
-  [ -n "${SHOTS:-}" ] && [ -d "$DATA/screenshots" ] && mkdir -p "$SHOTS" && cp "$DATA"/screenshots/*.jpg "$SHOTS"/ 2>/dev/null
+  if [ -n "${SHOTS:-}" ]; then
+    mkdir -p "$SHOTS"
+    cp "$DATA"/screenshots/*.jpg "$SHOTS"/ 2>/dev/null
+    if [ -n "${LONGQ_AUTOTEST_SCORE_TRANSITION:-}" ]; then
+      cp "$LOGD/Error.log" "$WORK/stdout.log" "$SHOTS"/ 2>/dev/null
+    fi
+  fi
   rm -rf "$WORK" "$DATA" "$LOGD"
 done
 exit $RC_ALL

@@ -41,6 +41,7 @@ procedure AutotestOnSongScreen;
 procedure AutotestAfterSongScreen;
 { called at the end of TScreenSingController.Draw }
 procedure AutotestOnSingFrame;
+procedure AutotestAfterDisplayFrame;
 
 implementation
 
@@ -63,10 +64,17 @@ uses
   USong,
   USongs,
   UScreenSongJumpto,
-  ULongqCoverViz;
+  ULongqCoverViz,
+  URenderer;
 
 var
   StartedSong: boolean = false;
+  ScoreTransitionTest: boolean = false;
+  ScoreExitStarted: boolean = false;
+  ScoreScreenSince: cardinal = 0;
+  HighScoresSince: cardinal = 0;
+  ReturnedToSongsSince: cardinal = 0;
+  CheckedScoreFrames: integer = 0;
   Step: integer = 0;
   StepTime: cardinal = 0;
   FirstNoteTime: real = 0;
@@ -128,6 +136,7 @@ begin
     BackTraceStrFunc := @DlBackTrace;
   {$ENDIF}
   AutotestActive := GetEnvironmentVariable('LONGQ_AUTOTEST') <> '';
+  ScoreTransitionTest := AutotestActive and (GetEnvironmentVariable('LONGQ_AUTOTEST_SCORE_TRANSITION') <> '');
   AutotestSong := GetEnvironmentVariable('LONGQ_AUTOTEST_SONG');
   SeekLoopN := StrToIntDef(GetEnvironmentVariable('LONGQ_AUTOTEST_SEEKLOOP'), 0);
   if AutotestActive then
@@ -293,13 +302,18 @@ begin
         for K := 0 to System.High(CatSongs.Song[I].Score[D]) do
           AutotestLog(Format('highscore difficulty %d #%d: %s %d (%s)', [D, K + 1,
             CatSongs.Song[I].Score[D][K].Name, CatSongs.Song[I].Score[D][K].Score, CatSongs.Song[I].Score[D][K].Date]));
+      ScreenSong.Interaction := I;
+      if ScoreTransitionTest then
+      begin
+        ScreenSong.SelectPlayers;
+        Exit;
+      end;
       PlayersPlay := StrToIntDef(GetEnvironmentVariable('LONGQ_AUTOTEST_PLAYERS'), 1); // 2 = duet both tracks
       // what the player-name screen normally does before singing
       LoadPlayersColors;
       Theme.ThemeScoreLoad;
       if ScreenSing = nil then
         ScreenSing := TScreenSingController.Create;
-      ScreenSong.Interaction := I;
       ScreenSong.StartSong;
       Exit;
     end;
@@ -311,7 +325,88 @@ end;
 procedure Shot(const Name: string);
 begin
   AutotestLog(Format('screenshot %s at %.2f s', [Name, AudioPlayback.Position]));
-  Display.SaveScreenShot;
+  Display.SaveScreenShot(not ScoreTransitionTest);
+end;
+
+{ Sample the completed framebuffer before SwapBuffers, including frames within a fade. }
+procedure CheckScoreTransitionFrame;
+var
+  Pixels, Pixel: PByte;
+  RowSize, X, Y, White: integer;
+begin
+  Pixels := Renderer.GetFrameBufferData(RowSize);
+  try
+    White := 0;
+    for Y := 0 to 15 do
+      for X := 0 to 15 do
+      begin
+        Pixel := Pixels + RowSize * ((2 * Y + 1) * ScreenH div 32) +
+          3 * ((2 * X + 1) * ScreenW div 32);
+        if (Pixel[0] >= 245) and (Pixel[1] >= 245) and (Pixel[2] >= 245) then
+          Inc(White);
+      end;
+    Inc(CheckedScoreFrames);
+    if White >= 250 then
+    begin
+      Shot('post_score_white_frame');
+      AutotestLog(Format('CHECK post-score frame FAIL: %d/256 white samples', [White]));
+      Halt(4);
+    end;
+  finally
+    FreeMem(Pixels);
+  end;
+end;
+
+procedure AutotestAfterDisplayFrame;
+begin
+  if not ScoreTransitionTest or not StartedSong then
+    Exit;
+  if ScoreExitStarted then
+    CheckScoreTransitionFrame;
+  if Display.NextScreen <> nil then
+    Exit;
+  if Display.CurrentScreen^ = ScreenName then
+  begin
+    Display.ParseInput(SDLK_RETURN, 0, true);
+    // The scratch config intentionally has no assigned microphones.
+    ScreenSing.CheckPlayerConfigOnNextSong := false;
+  end
+  else if Display.CurrentScreen^ = ScreenScore then
+  begin
+    if not ScoreExitStarted and UpFor(ScoreScreenSince, 500) then
+    begin
+      Shot('score');
+      if GetEnvironmentVariable('LONGQ_AUTOTEST_EMPTY_SCORES') = '' then
+      begin
+        DataBase.AddScore(CurrentSong, Player[0].Level, Length(CurrentSong.Tracks),
+          1 shl Player[0].Track, 'Autotest', 1000);
+        DataBase.WriteScore(CurrentSong);
+      end;
+      ScoreExitStarted := true;
+    end;
+    if ScoreExitStarted then
+      Display.ParseInput(SDLK_ESCAPE, 0, true);
+  end
+  else if Display.CurrentScreen^ = ScreenHighScores then
+  begin
+    if UpFor(HighScoresSince, 500) then
+    begin
+      Shot('high_scores');
+      Display.ParseInput(SDLK_RETURN, 0, true);
+    end;
+  end
+  else if ScoreExitStarted and (Display.CurrentScreen^ = ScreenSong) and
+          UpFor(ReturnedToSongsSince, 500) then
+  begin
+    Shot('post_score_song_select');
+    if (GetEnvironmentVariable('LONGQ_AUTOTEST_EMPTY_SCORES') = '') and (HighScoresSince = 0) then
+    begin
+      AutotestLog('CHECK post-score transition FAIL: high scores never shown');
+      Halt(4);
+    end;
+    AutotestLog(Format('CHECK post-score transition PASS: %d frames checked', [CheckedScoreFrames]));
+    Halt(0);
+  end;
 end;
 
 procedure LogScore(const What: string);
@@ -489,6 +584,16 @@ begin
   if not AutotestActive or (CurrentSong = nil) then
     Exit;
   AudioPlayback.SetVolume(0);
+  if ScoreTransitionTest then
+  begin
+    if ScreenSing.ShowFinish and UpFor(StepTime, 1500) and (Step = 0) then
+    begin
+      Step := 1;
+      Shot('sing');
+      ScreenSing.SeekTo(Max(0, AudioPlayback.Length - 2));
+    end;
+    Exit;
+  end;
   Now := SDL_GetTicks;
   // frame pacing over the whole run (seeks/screenshots included, so this is a floor)
   if FrameT0 = 0 then FrameT0 := Now

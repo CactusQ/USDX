@@ -2365,21 +2365,39 @@ begin
 end;
 
 procedure TTheme.ThemeLoadHighScores;
+var
+  Legacy, Enabled: boolean;
+  Prefix: string;
+
+  function Section(const CurrentSuffix, LegacySuffix: string): string;
+  begin
+    if Legacy then
+      Result := 'Top5' + LegacySuffix
+    else
+      Result := 'HighScores' + CurrentSuffix;
+  end;
+
 begin
-  ThemeLoadBasic(HighScores, 'HighScores');
-  ThemeLoadText(HighScores.TextTitle,            'HighScoresTextTitle');
-  ThemeLoadText(HighScores.TextWhereAmI,         'HighScoresTextWhereAmI');
-  ThemeLoadText(HighScores.TextArtistTitle,      'HighScoresTextArtistTitle');
-  ThemeLoadText(HighScores.TextDifficultyLabel,  'HighScoresTextDifficultyLabel');
-  ThemeLoadText(HighScores.TextDifficulty,       'HighScoresTextDifficulty');
-  ThemeLoadText(HighScores.TextContinue,         'HighScoresTextContinue');
-  ThemeLoadText(HighScores.TextNavigate,         'HighScoresTextNavigate');
-  ThemeLoadHighScoreList(HighScores.List,        'HighScoresListArea');
-  ThemeLoadStatic(HighScores.RowNumberStatic,    'HighScoresRowNumberStatic');
-  ThemeLoadText(HighScores.RowNumberText,        'HighScoresRowNumberText');
-  ThemeLoadText(HighScores.RowNameText,          'HighScoresRowNameText');
-  ThemeLoadText(HighScores.RowScoreText,         'HighScoresRowScoreText');
-  ThemeLoadText(HighScores.RowDateText,          'HighScoresRowDateText');
+  // Finding 11508: the 2026.2.0 theme and skin use Top5 section names and Top5BG.
+  Legacy := not SectionExists('HighScoresBackground', Enabled) and
+    SectionExists('Top5Background', Enabled);
+  if Legacy then
+    Log.LogStatus('Using legacy Top5 sections for HighScores', 'TTheme.ThemeLoadHighScores');
+  Prefix := Section('', '');
+  ThemeLoadBasic(HighScores, Prefix);
+  ThemeLoadText(HighScores.TextTitle,           Section('TextTitle', 'Text1'));
+  ThemeLoadText(HighScores.TextWhereAmI,        Section('TextWhereAmI', 'Text2'));
+  ThemeLoadText(HighScores.TextArtistTitle,     Section('TextArtistTitle', 'TextArtistTitle'));
+  ThemeLoadText(HighScores.TextDifficultyLabel, Section('TextDifficultyLabel', 'Text4'));
+  ThemeLoadText(HighScores.TextDifficulty,      Section('TextDifficulty', 'TextLevel'));
+  ThemeLoadText(HighScores.TextContinue,        Section('TextContinue', 'Text3'));
+  ThemeLoadText(HighScores.TextNavigate,        Section('TextNavigate', 'Text5'));
+  ThemeLoadHighScoreList(HighScores.List,       Prefix + 'ListArea');
+  ThemeLoadStatic(HighScores.RowNumberStatic,   Section('RowNumberStatic', 'StaticNumber1'));
+  ThemeLoadText(HighScores.RowNumberText,       Section('RowNumberText', 'TextNumber1'));
+  ThemeLoadText(HighScores.RowNameText,         Section('RowNameText', 'TextName1'));
+  ThemeLoadText(HighScores.RowScoreText,        Section('RowScoreText', 'TextScore1'));
+  ThemeLoadText(HighScores.RowDateText,         Section('RowDateText', 'TextDate1'));
 end;
 
 procedure TTheme.ThemeLoadText(var ThemeText: TThemeText; const Name: string);

@@ -64,3 +64,8 @@ app sits in `~/.local/state/ultrastar_backup/app_2026.2.0/`; pre-promotion copie
 `~/.local/state/ultrastar_backup/promotion_20261109/`. Refresh after a rebuild: `PROMOTED=1 longq/rebuild.sh <ref>`.
 Rollback: `longq/rollback_promotion.sh`. Test the promoted app: `APP=/Applications/UltraStarDeluxe.app longq/selftest.sh <song dir>`
 (scratch config, copy of the score DB).
+
+The promoted app writes diagnostics to `~/Library/Logs/UltraStarDeluxe2026.2.0/Error.log`.
+For the hidden score transition regression, set `LONGQ_AUTOTEST_SCORE_TRANSITION=1` and run `longq/selftest.sh <song dir>`.
+Set `LONGQ_AUTOTEST_LIVE_THEME=1` to use scratch copies of the promoted installation's theme and language overrides.
+Set `SHOTS` to a directory to keep captures and test logs. Each run uses its own log directory.

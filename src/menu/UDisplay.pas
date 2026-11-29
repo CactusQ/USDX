@@ -106,7 +106,7 @@ type
 
       procedure InitFadeTextures();
 
-      procedure SaveScreenShot;
+      procedure SaveScreenShot(Notify: boolean = true);
       procedure HandleSDLScreenshotKey(Key: cardinal; KeyModifiers: word);
 
       function  Draw: boolean;
@@ -177,7 +177,8 @@ uses
   UMain,
   UTime,
   ULanguage,
-  UPathUtils
+  UPathUtils,
+  ULongqAutotest
   {$IFDEF MSWINDOWS}
   ,Windows
   {$ENDIF}
@@ -505,6 +506,8 @@ begin
     if not BlackScreen then
       DrawCursor;
   end; // for
+  if Result then
+    AutotestAfterDisplayFrame;
 end;
 
 { sets SDL_ShowCursor depending on options set in Ini }
@@ -747,7 +750,7 @@ begin
 
 end;
 
-procedure TDisplay.SaveScreenShot;
+procedure TDisplay.SaveScreenShot(Notify: boolean);
 var
   Num:        integer;
   FileName:   IPath;
@@ -783,10 +786,13 @@ begin
    Success := WriteJPGImage(FileName, Surface, 95);
   //  Success := WriteBMPImage(FileName, Surface);
   //Success := WritePNGImage(FileName, Surface);
-  if Success then
-    ScreenPopupInfo.ShowPopup(Format(Language.Translate('SCREENSHOT_SAVED'), [FileName.GetName.ToUTF8()]))
-  else
-    ScreenPopupError.ShowPopup(Language.Translate('SCREENSHOT_FAILED'));
+  if Notify then
+  begin
+    if Success then
+      ScreenPopupInfo.ShowPopup(Format(Language.Translate('SCREENSHOT_SAVED'), [FileName.GetName.ToUTF8()]))
+    else
+      ScreenPopupError.ShowPopup(Language.Translate('SCREENSHOT_FAILED'));
+  end;
 
   SDL_FreeSurface(Surface);
   FreeMem(ScreenData);
