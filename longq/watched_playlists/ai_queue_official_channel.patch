@@ -1,0 +1,30 @@
+--- /Users/longnguyen/.local/share/usdx_ai/growth/bin/ai_queue.py.bak_ask6765	2026-11-30 03:28:29
++++ /Users/longnguyen/.local/share/usdx_ai/growth/bin/ai_queue.py	2026-11-30 03:28:30
+@@ -164,6 +164,17 @@
+ 
+ 
+ # ---------------- 2. audio ----------------
++# ASK6765_113008 (ask #6859 "ADD THOSE SONGS"): artists whose official uploads sit on a channel not named after them.
++# Frank Ocean = "Blonded": 9 watched-playlist songs failed 11-29 with "no official audio on YouTube".
++OFFICIAL_CHANNELS = {"frank ocean": ("blonded",)}
++
++
++def is_official_channel(a1, ch):
++    chn = norm(ch)
++    if chn in OFFICIAL_CHANNELS.get(a1, ()): return True
++    return ch.lower().endswith(" - topic") and a1 in chn or chn == a1 or chn == a1 + " vevo" or chn.replace(" ", "") == a1.replace(" ", "")
++
++
+ def yt_official_audio(artist, title):
+     a1 = norm(artist.split(",")[0]); tt = norm(title)
+     r = sh(["yt-dlp", *YTARGS, "--flat-playlist", "--print", "%(id)s\t%(duration)s\t%(channel)s\t%(title)s",
+@@ -172,8 +183,7 @@
+         p = l.split("\t")
+         if len(p) < 4: continue
+         vid, d, ch, ti = p
+-        chn = norm(ch)
+-        official = ch.lower().endswith(" - topic") and a1 in chn or chn == a1 or chn == a1 + " vevo" or chn.replace(" ", "") == a1.replace(" ", "")
++        official = is_official_channel(a1, ch)
+         try: d = float(d)
+         except Exception: d = 0
+         if official and tt in norm(ti) and 60 <= d <= 600 and not re.search(r"\b(live|remix|sped|slowed|instrumental|karaoke|cover)\b", ti, re.I):
