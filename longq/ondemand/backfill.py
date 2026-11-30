@@ -59,7 +59,7 @@ def pending(out_dir=OUT_DIR):
             meta = json.loads(mf.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if not meta.get("scored") or str(meta.get("scored")) == "skipped:usdb_no_audio_source":   # fixed 2026-11-29: retry
+        if not meta.get("scored") or str(meta.get("scored")) in ("skipped:usdb_no_audio_source", "skipped:error"):   # fixed 2026-11-29: retry
             res.append((d, meta))
     return res
 
@@ -125,6 +125,13 @@ def build_one(quick, meta):
         mark(quick, meta, scored="in_library:" + lib)
         return "in_library"
     src = local_audio(quick)
+    # 2026-11-29: Frank Ocean - Thinkin Bout You built a valid scored chart (419 notes) and then died at "no cover" because the
+    # cover lookup failed that night; the quick folder already has one. Seed it (cover.sh only overwrites on success).
+    slug_ = re.sub(r"[^A-Za-z0-9]+", "_", f"{artist}_{title}").strip("_")[:80]
+    if (quick / "cover.jpg").is_file():
+        (WORK / slug_).mkdir(parents=True, exist_ok=True)
+        if not (WORK / slug_ / "cover.jpg").exists():
+            shutil.copyfile(quick / "cover.jpg", WORK / slug_ / "cover.jpg")
     q = OD / "requests_od_backfill.tsv"          # name matches ai_queue REQUEST_QUEUE: installs into the live _NEW_AI
     q.write_text(f"{artist}\t{title}\t{src or 'yt'}\tREBUILD\n", encoding="utf-8")
     cmd = ["taskpolicy", "-b", "nice", "-n", "10", "arch", "-arm64", str(VPY), str(QUEUE_BIN), str(q), "--limit", "1", "--force"]
