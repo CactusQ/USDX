@@ -177,6 +177,8 @@ def main():
         print(apply_scored(Path(a.apply[0]), Path(a.apply[1])))
     elif a.night or a.now:
         run(a.night)
+        if a.night:  # #5850 "cover arts still missing": new songs get art the same night
+            subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "cover_upgrade.py")], timeout=3600)
     else:
         ap.print_help()
 
