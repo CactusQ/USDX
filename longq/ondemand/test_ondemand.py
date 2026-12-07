@@ -186,6 +186,10 @@ class T(unittest.TestCase):
         self.assertEqual([d.name for d, _ in bf.pending(root)], ["A - B (quick)"])
         bf.mark(q, {"artist": "A"}, scored="2026-11-29")
         self.assertEqual(bf.pending(root), [])
+        bf.mark(q, {"artist": "A"}, scored="error:timed out")           # 12-07: one timeout is retried, the second is final
+        self.assertEqual(len(bf.pending(root)), 1)
+        bf.mark(q, {"artist": "A"}, scored="error:timed out", tries=bf.MAX_TRIES)
+        self.assertEqual(bf.pending(root), [])
 
 
 if __name__ == "__main__":

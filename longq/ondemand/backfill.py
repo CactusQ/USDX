@@ -25,6 +25,7 @@ QUEUE_BIN = AI / "growth/bin/ai_queue.py"
 VPY = AI / "UltraSinger/.venv/bin/python"
 WORK = AI / "growth/work/aiq"
 STOP_HOUR = 8
+MAX_TRIES = 2
 
 
 def header_value(lines, key):
@@ -59,7 +60,8 @@ def pending(out_dir=OUT_DIR):
             meta = json.loads(mf.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if not meta.get("scored") or str(meta.get("scored")) in ("skipped:usdb_no_audio_source", "skipped:error"):   # fixed 2026-11-29: retry
+        failed = str(meta.get("scored")).startswith("error:") and int(meta.get("tries") or 0) < MAX_TRIES   # 12-07: a timeout was final
+        if not meta.get("scored") or failed or str(meta.get("scored")) in ("skipped:usdb_no_audio_source", "skipped:error"):   # fixed 2026-11-29: retry
             res.append((d, meta))
     return res
 
@@ -118,7 +120,7 @@ def local_audio(quick):
         return None
 
 
-def build_one(quick, meta):
+def build_one(quick, meta, night=False):
     artist, title = meta["artist"], meta["title"]
     lib = library_copy(artist, title)
     if lib:
@@ -134,7 +136,8 @@ def build_one(quick, meta):
             shutil.copyfile(quick / "cover.jpg", WORK / slug_ / "cover.jpg")
     q = OD / "requests_od_backfill.tsv"          # name matches ai_queue REQUEST_QUEUE: installs into the live _NEW_AI
     q.write_text(f"{artist}\t{title}\t{src or 'yt'}\tREBUILD\n", encoding="utf-8")
-    cmd = ["taskpolicy", "-b", "nice", "-n", "10", "arch", "-arm64", str(VPY), str(QUEUE_BIN), str(q), "--limit", "1", "--force"]
+    # 12-07 (#6846): under taskpolicy -b Frost Children - Creep hit the 3 h timeout on 12-02 (same clamp as caveat 6130)
+    cmd = ([] if night else ["taskpolicy", "-b"]) + ["nice", "-n", "10", "arch", "-arm64", str(VPY), str(QUEUE_BIN), str(q), "--limit", "1", "--force"]
     # transport aware (operator 2026-11-29): the whole job freezes while the game is on the singing screen
     usdx_state.run_pausable(cmd, timeout=3 * 3600, env={**os.environ, "AIQ_DEST": "live", "AIQ_STOP_HOUR": str(STOP_HOUR)})
     slug = re.sub(r"[^A-Za-z0-9]+", "_", f"{artist}_{title}").strip("_")[:80]
@@ -156,10 +159,10 @@ def run(night):
             print("outside the night window"); break
         print(f"backfill {quick.name}", flush=True)
         try:
-            print("  ->", build_one(quick, meta), flush=True)
+            print("  ->", build_one(quick, meta, night), flush=True)
         except Exception as e:
             print("  -> error", e, flush=True)
-            mark(quick, meta, scored="error:" + str(e)[:80])
+            mark(quick, meta, scored="error:" + str(e)[-80:], tries=int(meta.get("tries") or 0) + 1)
         done += 1
     return done
 
