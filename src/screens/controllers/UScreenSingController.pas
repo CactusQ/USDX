@@ -1727,7 +1727,7 @@ procedure TScreenSingController.SkipIntro();
 const
   SKIP_MIN_AHEAD = 6.0; // operator 2026-11-10: under 6 s away = no-op
 var
-  T, L, N, NextBeat: integer;
+  T, L, N, NextBeat, LastBeat: integer;
   NextNote: real;
 begin
   // longq: S = jump to 5 s before the NEXT note (any point in the song, not only the intro),
@@ -1735,14 +1735,24 @@ begin
   if Paused or (ScreenSong.Mode = smMedley) then
     Exit;
   NextBeat := MaxInt;
+  LastBeat := 0;
   for T := 0 to High(CurrentSong.Tracks) do
     for L := 0 to High(CurrentSong.Tracks[T].Lines) do
       for N := 0 to High(CurrentSong.Tracks[T].Lines[L].Notes) do
         with CurrentSong.Tracks[T].Lines[L].Notes[N] do
+        begin
+          if StartBeat + Duration > LastBeat then
+            LastBeat := StartBeat + Duration;
           if (StartBeat > LyricsState.CurrentBeatD) and (StartBeat < NextBeat) and (Duration > 0) then
             NextBeat := StartBeat;
+        end;
   if NextBeat = MaxInt then
+  begin
+    // #5091: S in the outro ends the song like a natural end; 1 s lets MicDelay-late notes score first
+    if (LastBeat > 0) and (AudioPlayback.Position >= GetTimeFromBeat(LastBeat) + 1) then
+      EndSong;
     Exit;
+  end;
   NextNote := GetTimeFromBeat(NextBeat);
   // only worth it when it saves >= 2 s (the jump lands 5 s before the note)
   if NextNote - AudioPlayback.Position < SKIP_MIN_AHEAD then
