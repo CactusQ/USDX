@@ -5,7 +5,7 @@
 # LONGQ_AUTOTEST_SCORE_TRANSITION=1 uses the hidden runner and checks the score exit.
 # default song: _NEW_AI/f5ve - UFO (AI) from the stock app's library
 set -uo pipefail
-APP="${APP:-/Applications/UltraStar Deluxe longq.app}"
+APP="${APP:-$HOME/.local/state/ultrastar_dev/UltraStar Deluxe longq.app}"
 LIVE_SONGS="${LIVE_SONGS:-$HOME/Library/Application Support/UltraStarDeluxe2026.2.0/songs}"
 SONG_DIR="${1:-$LIVE_SONGS/_NEW_AI/f5ve - UFO (AI)}"
 if [ -n "${LONGQ_AUTOTEST_SCORE_TRANSITION:-}" ]; then

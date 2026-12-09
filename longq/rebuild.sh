@@ -1,6 +1,6 @@
 #!/bin/bash
 # rebuild.sh <ref> : rebase our `longq` patches onto an upstream ref, build arm64, install
-#                    "/Applications/UltraStar Deluxe longq.app" (the stock app is never touched).
+#                    "$HOME/.local/state/ultrastar_dev/UltraStar Deluxe longq.app" (the stock app is never touched).
 #   ref = master | latest-release | <tag, e.g. v2026.11.0> | <any upstream sha>
 # Env: PROMOTED=1 (also refresh /Applications/UltraStarDeluxe.app, the promoted install, keeping its
 #      longq_datadir)  NO_INSTALL=1 (build only)  SKIP_REBASE=1 (build current checkout)  JOBS=N
@@ -21,7 +21,7 @@ fi
 
 REF="${1:-}"; [ -n "$REF" ] || { sed -n 2,8p "$0"; exit 1; }
 REPO="$_LONGQ_REPO"; cd "$REPO"
-APP_DST="${APP_DST:-/Applications/UltraStar Deluxe longq.app}"
+APP_DST="${APP_DST:-$HOME/.local/state/ultrastar_dev/UltraStar Deluxe longq.app}"
 DATA_DIR="$HOME/Library/Application Support/UltraStar Deluxe longq"
 LIVE_DATA="${LIVE_DATA:-$HOME/Library/Application Support/UltraStarDeluxe2026.2.0}"
 LOG="$REPO/longq/BUILD_LOG.md"
