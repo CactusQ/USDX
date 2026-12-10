@@ -1939,8 +1939,41 @@ begin
   Settings.Finish := True;
 end;
 
+{ longq (operator 2026-12-10): export the song clock (seconds, same clock the lyrics use) to
+  ~/Music/LiveVocal/karaokefx.pos about every 250 ms so Karaoke FX can follow key changes inside a song.
+  Runs in Draw only (never in the audio callback). Atomic: write tmp, rename. Removed on leaving the sing screen. }
+var
+  KfxPosNext: cardinal = 0;
+
+procedure KfxPosWrite;
+var
+  Path, Tmp: string;
+  T: Text;
+begin
+  if SDL_GetTicks < KfxPosNext then Exit;
+  KfxPosNext := SDL_GetTicks + 250;
+  Path := GetEnvironmentVariable('HOME') + '/Music/LiveVocal/karaokefx.pos';
+  Tmp := Path + '.tmp';
+  try
+    AssignFile(T, Tmp);
+    Rewrite(T);
+    WriteLn(T, FormatFloat('0.000', LyricsState.GetCurrentTime()));
+    CloseFile(T);
+    RenameFile(Tmp, Path);
+  except
+    // Karaoke FX is optional; never disturb the game
+  end;
+end;
+
+procedure KfxPosRemove;
+begin
+  KfxPosNext := 0;
+  DeleteFile(GetEnvironmentVariable('HOME') + '/Music/LiveVocal/karaokefx.pos');
+end;
+
 procedure TScreenSingController.OnHide;
 begin
+  KfxPosRemove; // longq (operator 2026-12-10)
   LongqTransposeSemis := 0; // menus and previews play in the original key
   // close video files
   fVideoClip := nil;
@@ -2146,6 +2179,7 @@ begin
   Text[screenSingViewRef.TextP6DuetSixP].Visible   := V6DuetSixP and ScreenSing.Settings.AvatarsVisible;
 
   Result := screenSingViewRef.Draw();
+  KfxPosWrite; // longq (operator 2026-12-10)
   AutotestOnSingFrame; // longq
 end;
 
@@ -2178,6 +2212,7 @@ begin
 
   LyricsState.Stop();
   LyricsState.SetSyncSource(nil);
+  KfxPosRemove; // longq (operator 2026-12-10)
 
   // kill all stars and effects
   GoldenRec.KillAll;
