@@ -199,6 +199,14 @@ class T(unittest.TestCase):
         self.assertEqual(bf.pending(root), [])
 
 
+
+class KoreanQuery(unittest.TestCase):
+    """12-10: a Hangul query matches an lrclib title whose Hangul sits in brackets"""
+    def test_hangul_alt_title(self):
+        r = [{"trackName": "Good day (좋은 날)", "artistName": "IU", "syncedLyrics": "x", "duration": 235}]
+        self.assertIs(od.pick_candidate("IU 좋은 날", r), r[0])
+        self.assertEqual(od.norm("IU 좋은 날"), "iu 좋은 날")
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
 

@@ -49,9 +49,16 @@ BAD_TITLE = re.compile(r"\b(live|remix|sped|slowed|reverb|instrumental|karaoke|c
 
 
 def norm(s):
-    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    # 12-10: keep Hangul/kana/CJK (the old ascii fold dropped them, so "IU 좋은 날" never matched "Good day (좋은 날)")
+    s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+    s = unicodedata.normalize("NFC", s).lower()
     s = re.sub(r"\(.*?\)|\[.*?\]", " ", s)
-    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+    return re.sub(r"[\W_]+", " ", s).strip()
+
+
+def alt_titles(title):
+    """the title plus each bracketed alternate ("Good day (좋은 날)" -> {"good day", "좋은 날"})"""
+    return [norm(title)] + [norm(a or b) for a, b in re.findall(r"\((.*?)\)|\[(.*?)\]", title)]
 
 
 def clean_title(artist, title):
@@ -199,8 +206,9 @@ def pick_candidate(query, results):
         if not r.get("syncedLyrics") or not r.get("duration"):
             continue
         art_, tit_ = clean_record(q, r)
-        aa, tt = set(norm(art_).split()), set(norm(tit_).split())
-        if not tt or not tt <= q:
+        aa = set(norm(art_).split())
+        tt = next((set(v.split()) for v in alt_titles(tit_) if v and set(v.split()) <= q), None)
+        if not tt:
             continue
         if {m.lower() for m in BAD_TITLE.findall((r.get("trackName") or "") + " " + (r.get("albumName") or ""))} - want_tag:
             continue
