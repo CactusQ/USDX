@@ -275,6 +275,32 @@ def syllable_hyphens(lines, order, toks):
         out[k] = "-" + b
     return out
 
+HANGUL = re.compile(r"[가-힣]")
+def split_hangul_words(lines, order, toks, rom):
+    """12-10: a note holding a whole Hangul word (quick/on-demand charts) also shows its syllables: 어쩜 -> eo-jjeom.
+    Each syllable is romanized on its own (what the singer reads per beat); punctuation-free pure Hangul words only."""
+    jobs = []
+    for k, (i, _) in enumerate(order):
+        p = lines[i].split(" ", 4)
+        w = (p[4] if len(p) > 4 else "").strip()
+        if len(w) >= 2 and all(HANGUL.match(c) for c in w):
+            jobs.append((k, list(w)))
+    if not jobs:
+        return toks
+    flat = [s for _, syl in jobs for s in syl]
+    conv = rom.convert("".join(f": {n} 1 0 {s}\n- {n}\n" for n, s in enumerate(flat)))   # break line per syllable: no liaison across
+    conv = None if conv is None else "\n".join(l for l in conv.splitlines() if not l.startswith("-"))
+    if conv is None:
+        return toks
+    rs = [l.split(" ", 4)[4].strip() if len(l.split(" ", 4)) > 4 else "" for l in conv.splitlines()]
+    if len(rs) != len(flat) or not all(rs):
+        return toks
+    out, n = list(toks), 0
+    for k, syl in jobs:
+        lead = re.match(r"^[\s-]*", out[k]).group(0)
+        out[k] = lead + "-".join(rs[n:n + len(syl)]); n += len(syl)
+    return out
+
 def ja_word_spacing(lines, order, toks, surf_lines=None):
     """Japanese charts have no spaces between notes, so the romaji line read as one blob ("fumikomuzeakuseru").
     Tokenize each sung line (macOS word tokenizer, ja_tokens.py) and give the first note of every word a
@@ -385,6 +411,7 @@ def generate(chart_path, rom, rom_sha, kanji_source="auto"):
     if is_ja:
         toks = ja_word_spacing(lines, order, toks, surf_lines if mode else None)
     toks = syllable_hyphens(lines, order, toks)
+    toks = split_hangul_words(lines, order, toks, rom)
     src = None
     if mode:
         head = ["#READING:2", "#MODE:furigana+romaji", f"#LANGUAGE:{lang}", f"#SOURCE:{Path(chart_path).name}",

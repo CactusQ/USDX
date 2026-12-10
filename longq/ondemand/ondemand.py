@@ -612,6 +612,11 @@ def build_song(query, dest_root, timings=None, prog=None):
             loudness_scan.save(rows)
         except Exception as e:
             print("loudness scan skipped:", e, flush=True)
+        try:   # 12-10: Korean/Japanese romanization line (syllables joined by '-'); no-op for Latin lyrics; never fails a build
+            subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "reading_gen.py"), str(final / f"{base}.txt")],
+                           capture_output=True, text=True, timeout=120)
+        except Exception as e:
+            print("reading line skipped:", e, flush=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     timings["total"] = round(time.time() - t_all, 1)
