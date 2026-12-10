@@ -260,6 +260,21 @@ RUBY_MARK = re.compile(r"\{([^|}]*)\|[^}]*\}")
 PARTICLES = {"は": ("ha", "wa"), "へ": ("he", "e")}
 
 
+def syllable_hyphens(lines, order, toks):
+    """operator 12-10 "hangeul/japanese romaji separate per syllable with -, easier to pronounce":
+    notes inside one word join with '-' (ha-na-ppu). A space, a line break, a track switch, '~' melisma,
+    an empty token or a note whose lyric has no CJK (Latin lines stay identical to the lyric) never gets one."""
+    out = list(toks)
+    for k in range(1, len(order)):
+        (i0, tr0), (i1, tr1) = order[k - 1], order[k]
+        a, b = out[k - 1], toks[k]
+        if tr0 != tr1 or i1 <= i0 or any(not NOTE.match(lines[j]) for j in range(i0 + 1, i1)):
+            continue
+        if not CJK.search(lines[i1]) or not a or not b or not a[-1].isalpha() or not b[0].isalpha():
+            continue
+        out[k] = "-" + b
+    return out
+
 def ja_word_spacing(lines, order, toks, surf_lines=None):
     """Japanese charts have no spaces between notes, so the romaji line read as one blob ("fumikomuzeakuseru").
     Tokenize each sung line (macOS word tokenizer, ja_tokens.py) and give the first note of every word a
@@ -369,6 +384,7 @@ def generate(chart_path, rom, rom_sha, kanji_source="auto"):
         toks.append(t.replace("\r", "").replace("\n", "").replace("\t", " "))
     if is_ja:
         toks = ja_word_spacing(lines, order, toks, surf_lines if mode else None)
+    toks = syllable_hyphens(lines, order, toks)
     src = None
     if mode:
         head = ["#READING:2", "#MODE:furigana+romaji", f"#LANGUAGE:{lang}", f"#SOURCE:{Path(chart_path).name}",
