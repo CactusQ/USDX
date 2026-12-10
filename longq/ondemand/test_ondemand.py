@@ -36,6 +36,13 @@ class T(unittest.TestCase):
         txt = od.build_chart("A", "T", lrc, 80.0, "a.mp3", "a [CO].jpg")
         self.assertIn("fuck", txt); self.assertNotIn("nigga", txt)   # operator 11-09 slur mask, 11-29 no other censoring
 
+    def test_only_n_word_censored(self):
+        # operator 12-10: only the n-word is censored; faggot, chink etc. are shown in full
+        lrc = LRC.replace("goes here", "faggot chink spic nigga", 1)
+        txt = od.build_chart("A", "T", lrc, 80.0, "a.mp3", "a [CO].jpg")
+        for w in ("faggot", "chink", "spic"): self.assertIn(w, txt)
+        self.assertNotIn("nigga", txt)
+
     def test_too_few_lines_rejected(self):
         with self.assertRaises(ValueError):
             od.build_chart("A", "T", "[00:01.00] one\n[00:03.00] two", 30.0, "a", "b")

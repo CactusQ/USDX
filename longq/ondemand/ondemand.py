@@ -9,8 +9,8 @@ com.longnguyen.usdx-ondemand, WatchPaths on that file) turns each request into a
   2 audio    YouTube search (duration-matched to lrclib, official/Topic channel first) -> yt-dlp bestaudio
   3 lyrics   priority/prep.py (existing pipeline step: 44.1k mp3 + duration-matched lrclib.json + uncensor repair)
   4 chart    lyric lines -> USDX txt, ONE FREESTYLE ('F') note per word, timed inside each line by letter count.
-             Freestyle notes are never scored: karaoke only, no pitch scoring. Hard slurs masked by priority/censor.py
-             (operator rule 11-09; every other lyric word stays uncensored, rule 11-29).
+             Freestyle notes are never scored: karaoke only, no pitch scoring. Only the n-word is masked by priority/censor.py
+             (operator 12-10: only the n-word is censored; every other lyric word stays uncensored).
   5 cover    Deezer / iTunes official art (existing cover_*.py), else generated artwork from artist+title colours
   6 install  songs/_QUICK_LYRICS/<Artist - Title (quick)>/ (staged, then atomically renamed so the game never sees a half folder)
 
