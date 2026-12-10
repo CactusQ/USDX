@@ -19,6 +19,7 @@ const
   LQ_TARGET_LUFS = -14.0;
   LQ_TP_CEIL = -1.0;
   LQ_MAX_BOOST_DB = 9.0;
+  LQ_MASTER_MAX = 200;   // operator 12-10: game volume up to 200%; above 100 the boost still stops at -1 dBTP
 
 var
   LqMasterPct: integer = 100;
@@ -62,8 +63,8 @@ begin
     Result := (Pct div 5) * 5;
   if Result < 0 then
     Result := 0;
-  if Result > 100 then
-    Result := 100;
+  if Result > LQ_MASTER_MAX then
+    Result := LQ_MASTER_MAX;
 end;
 
 function LqMasterPoll(const Path: UTF8String): boolean;
@@ -84,7 +85,7 @@ begin
     if not TryStrToInt(Trim(Line), V) then
       Exit;
     if V < 0 then V := 0;
-    if V > 100 then V := 100;
+    if V > LQ_MASTER_MAX then V := LQ_MASTER_MAX;
     if V <> LqMasterPct then
     begin
       LqMasterPct := V;
@@ -98,8 +99,8 @@ function LqMasterAmp(Pct: integer): single;
 begin
   if Pct < 0 then
     Pct := 0;
-  if Pct > 100 then
-    Pct := 100;
+  if Pct > LQ_MASTER_MAX then
+    Pct := LQ_MASTER_MAX;
   Result := Pct / 100;   // linear: same feel as the Karaoke FX "Game volume" slider always had
 end;
 
@@ -268,8 +269,19 @@ begin
 end;
 
 function LqVolOutputAmp(const Mp3Path: UTF8String): single;
+var
+  A, B, Db: double;
 begin
   Result := LqMasterAmp(LqMasterPct) * LqLoudGainAmp(Mp3Path);
+  if Result <= 1.0 then
+    Exit;
+  // above unity (master > 100): never distort (#10673). Unknown peak = no boost; known peak stops at -1 dBTP.
+  if (Mp3Path = '') or not Lookup(Mp3Path, A, B) then
+    Exit(Min(Result, 1.0));
+  Db := LQ_TP_CEIL - B;
+  if Db < 0 then
+    Db := 0;
+  Result := Min(Result, LqDbToAmp(Db));
 end;
 
 finalization

@@ -32,12 +32,14 @@ begin
   Expect(Pos(';', LqOdSuggestCommand('a; rm -rf x')) > 0, 'sanity: semicolon stays inside quotes');
   Expect(Pos('--suggest ''a; rm -rf x'' >', LqOdSuggestCommand('a; rm -rf x')) > 0, 'injection stays quoted');
   // master volume (operator 2026-11-29: F11/F12, 5 % steps)
-  Expect(LqMasterStep(100, 1) = 100, 'master clamps at 100');
+  Expect(LqMasterStep(100, 1) = 105, 'master steps past 100');
+  Expect(LqMasterStep(200, 1) = 200, 'master clamps at 200');
   Expect(LqMasterStep(100, -1) = 95, 'master down 5');
   Expect(LqMasterStep(0, -1) = 0, 'master clamps at 0');
   Expect(LqMasterStep(63, 1) = 65, 'master snaps to the 5 grid when stepping up');
   Expect(Abs(LqMasterAmp(50) - 0.5) < 0.0001, 'master amp is linear');
   Expect(Abs(LqMasterAmp(100) - 1.0) < 0.0001, 'master amp full');
+  Expect(Abs(LqMasterAmp(300) - 2.0) < 0.0001, 'master amp caps at 200%');
   // loudness gain
   Expect(Abs(LqLoudGainDb(-8.0, -0.5) - (-6.0)) < 0.0001, 'loud track is turned down to -14 LUFS');
   Expect(Abs(LqLoudGainDb(-20.0, -9.0) - 6.0) < 0.0001, 'quiet track with headroom is lifted 6 dB');
@@ -68,9 +70,9 @@ begin
   TL := TStringList.Create; TL.Add('55'); TL.SaveToFile('/tmp/odtest_gv'); TL.Free;
   Expect(LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 55), 'second write in the same second is seen');
   TL := TStringList.Create; TL.Add('250'); TL.SaveToFile('/tmp/odtest_gv'); TL.Free;
-  Expect(LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 100), 'slider clamps to 100');
+  Expect(LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 200), 'slider clamps to 200');
   TL := TStringList.Create; TL.Add('junk'); TL.SaveToFile('/tmp/odtest_gv'); TL.Free;
-  Expect(not LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 100), 'junk keeps the last value');
+  Expect(not LqMasterPoll('/tmp/odtest_gv') and (LqMasterPct = 200), 'junk keeps the last value');
   DeleteFile('/tmp/odtest_gv');
   // transport state file
   Expect(LqStateJson('sing', true, '/a/"b".txt', 12.34, 100, 90) =
