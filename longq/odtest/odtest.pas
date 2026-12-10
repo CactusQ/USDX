@@ -62,6 +62,10 @@ begin
   Expect(Abs(LqLoudGainAmp('/other/root/songs/quiet.mp3') - LqDbToAmp(6.0)) < 0.001, 'folder/file tail matches under another prefix');
   LqMasterPct := 50;
   Expect(Abs(LqVolOutputAmp('/songs/none.mp3') - 0.5) < 0.0001, 'output amp = master x gain');
+  LqMasterPct := 200;
+  Expect(Abs(LqVolOutputAmp('/songs/quiet.mp3') - LqDbToAmp(8.0)) < 0.001, '200% boost stops at -1 dBTP');
+  Expect(Abs(LqVolOutputAmp('/songs/loud.mp3') - 1.0) < 0.001, '200% on a hot song never pushes past unity');
+  Expect(Abs(LqVolOutputAmp('/songs/none.mp3') - 1.0) < 0.001, '200% with unknown peak = no boost');
   DeleteFile('/tmp/odtest_loudness.tsv');
   TL := TStringList.Create; TL.Add('40'); TL.SaveToFile('/tmp/odtest_gv'); TL.Free;
   LqMasterPct := 100;
