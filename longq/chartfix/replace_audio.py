@@ -76,6 +76,16 @@ def run(rel, vid, apply, min_agree):
     m = re.search(r"^#GAP:(\s*)(-?[\d.,]+)", txt, re.M); new = txt[:m.start(2)] + gs + txt[m.end(2):]
     tmp = p.with_name(p.name + ".fixtmp"); tmp.write_bytes(new.encode(enc)); os.replace(tmp, p)
     if p.with_suffix(".reading").exists(): subprocess.run([sys.executable, str(Path.home() / "src/USDX/longq/reading_gen.py"), str(p), "--force"], capture_output=True)
+    for q in sorted(d.glob("*.txt")):      # sibling charts of the same folder share the audio: same GAP shift (B2ST Fiction [Hangeul])
+        if q == p or q.name.startswith("._"): continue
+        t2, e2 = read(q); h2, _, _ = parse(t2)
+        if (h2.get("MP3") or h2.get("AUDIO")) != h["MP3"]: continue
+        g2 = float(h2.get("GAP", "0").replace(",", ".")); m2 = re.search(r"^#GAP:(\s*)(-?[\d.,]+)", t2, re.M)
+        if not m2: continue
+        if not (bk / q.name).exists(): shutil.copy2(q, bk / q.name)
+        tmp = q.with_name(q.name + ".fixtmp"); tmp.write_bytes((t2[:m2.start(2)] + "%.0f" % (g2 + delta * 1000) + t2[m2.end(2):]).encode(e2)); os.replace(tmp, q)
+        if q.with_suffix(".reading").exists(): subprocess.run([sys.executable, str(Path.home() / "src/USDX/longq/reading_gen.py"), str(q), "--force"], capture_output=True)
+        r.setdefault("siblings", []).append(q.name)
     subprocess.run([sys.executable, str(Path.home() / "src/USDX/longq/ondemand/loudness_scan.py"), "--file", str(d / h["MP3"])], capture_output=True)
     r["status"] = "APPLIED"; r["new_gap"] = gs
     return r

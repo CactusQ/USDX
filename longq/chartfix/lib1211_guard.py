@@ -17,7 +17,7 @@ FLOOR_GB = 33.5; RESUME_GB = 36.0
 def log(s):
     with open(LOG, 'a') as f: f.write(time.strftime('%F %T ') + s + '\n')
 
-def free_gb(): return shutil.disk_usage('/').free / 1e9
+def free_gb(): return min(shutil.disk_usage('/').free, shutil.disk_usage(SONGS).free) / 1e9   # songs now on the SSD, work files on internal
 
 def lean(p):
     tmp = p.with_name('.lean_' + p.name)

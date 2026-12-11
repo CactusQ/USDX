@@ -33,13 +33,16 @@ def new_gb():
     t0 = time.mktime(time.strptime('2026-12-10', '%Y-%m-%d')); tot = 0
     for d in ('_NEW_AI', '_NEW_USDB'):
         for p in (SONGS / d).iterdir():
-            if p.is_dir() and p.stat().st_mtime >= t0 and p.stat().st_birthtime >= t0:
-                tot += sum(f.stat().st_size for f in p.iterdir() if f.is_file())
+            # audio-file mtime survives a library move/copy; folder mtime/birthtime do not (2026-12-11: SSD move reset them, counted 31.6 GB)
+            if not p.is_dir(): continue
+            fs = [f for f in p.iterdir() if f.is_file()]
+            if max((f.stat().st_mtime for f in fs if f.suffix.lower() in ('.mp3', '.m4a', '.mp4')), default=0) >= t0:
+                tot += sum(f.stat().st_size for f in fs)
     return tot / 1e9
 
 def capped():
     n, g = built(), new_gb()
-    print('caps: built %d/%d, new %.1f/%.0f GB, free %.0f GB' % (n, MAX_SONGS, g, MAX_GB, shutil.disk_usage('/').free / 1e9), flush=True)
+    print('caps: built %d/%d, new %.1f/%.0f GB, free %.0f GB' % (n, MAX_SONGS, g, MAX_GB, shutil.disk_usage(SONGS).free / 1e9), flush=True)
     return n >= MAX_SONGS or g >= MAX_GB
 
 if __name__ == '__main__':
