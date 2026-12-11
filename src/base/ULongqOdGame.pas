@@ -167,6 +167,8 @@ begin
       Inc(Result);
 end;
 
+procedure LoadPlayed; forward;
+
 procedure LoadDismissed;
 begin
   if Dismissed <> nil then
