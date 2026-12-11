@@ -5,7 +5,12 @@ stop building at 33), (2) lean sweep: human charts installed by this run into _N
 import os, time, shutil, subprocess
 from pathlib import Path
 H = Path.home(); W = H / '.local/share/usdx_ai'
-SONGS = H / 'Library/Application Support/UltraStarDeluxe2026.2.0/songs'
+import sys as _s; _s.path.insert(0, "/Users/longnguyen/src/USDX/longq/chartfix")
+try:
+    import usdx_songs_dir as _U
+except Exception:
+    _U = None
+SONGS = _U.songs_dir() if _U else H / 'Library/Application Support/UltraStarDeluxe2026.2.0/songs'
 STOP = W / 'growth/work/aiq/STOP'; LOG = W / 'library1211/guard.log'; T0 = time.time()
 FLOOR_GB = 33.5; RESUME_GB = 36.0
 
@@ -25,7 +30,7 @@ def lean(p):
     else:
         tmp.unlink(missing_ok=True); log('lean skipped ' + p.name + ' ' + r.stderr[-100:])
 
-def songs_ok(): return not (SONGS.is_symlink() and not SONGS.exists())
+def songs_ok(): return _U.songs_ok(SONGS) if _U else SONGS.is_dir()
 seen = set()
 while True:
     fg = free_gb()

@@ -6,11 +6,16 @@ import os, subprocess, time, json, shutil, re
 from pathlib import Path
 H = Path.home(); G = H / '.local/share/usdx_ai/growth'
 Q = G / 'work/aiq/queue_request_library1210.tsv'; STOP = G / 'work/aiq/STOP'; RUNS = G / 'work/aiq/runs.jsonl'
-SONGS = H / 'Library/Application Support/UltraStarDeluxe2026.2.0/songs'
+import sys as _s; _s.path.insert(0, "/Users/longnguyen/src/USDX/longq/chartfix")
+try:
+    import usdx_songs_dir as _U
+except Exception:
+    _U = None
+SONGS = _U.songs_dir() if _U else H / 'Library/Application Support/UltraStarDeluxe2026.2.0/songs'
 VPY = H / '.local/share/usdx_ai/UltraSinger/.venv/bin/python'
 MAX_SONGS, MAX_GB = 400, 25.0
 cmd = ['taskpolicy', '-c', 'background', 'arch', '-arm64', str(VPY), str(G / 'bin/ai_queue.py'), str(Q)]
-def songs_ok(): return not (SONGS.is_symlink() and not SONGS.exists())
+def songs_ok(): return _U.songs_ok(SONGS) if _U else SONGS.is_dir()
 def running(): return subprocess.run(['pgrep', '-f', 'ai_queue.py.*queue_request_library1210'], capture_output=True).stdout.split()
 
 def built():

@@ -2,7 +2,12 @@
 import re
 from pathlib import Path
 H = Path.home()
-SONGS = H / "Library/Application Support/UltraStarDeluxe2026.2.0/songs"
+import sys as _s; _s.path.insert(0, "/Users/longnguyen/src/USDX/longq/chartfix")
+try:
+    import usdx_songs_dir as _U
+except Exception:
+    _U = None
+SONGS = _U.songs_dir() if _U else H / "Library/Application Support/UltraStarDeluxe2026.2.0/songs"   # SongDir1 (SSD)
 BK = H / ".local/state/ultrastar_backup/fix_1211"
 NOTE = re.compile(r"^([:*FRG])\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s?(.*)$")
 def read(p):
@@ -16,7 +21,7 @@ def read(p):
     return txt, enc
 def songs_ok():
     """False when SONGS is a symlink whose target is missing (SSD unplugged): every writer skips, never makes an internal fallback folder."""
-    return not (SONGS.is_symlink() and not SONGS.exists())
+    return _U.songs_ok(SONGS) if _U else SONGS.is_dir()
 def charts():
     if not songs_ok(): print("songs folder is a dangling symlink (SSD missing): skipping", flush=True); return
     for p in sorted(SONGS.rglob("*.txt")):

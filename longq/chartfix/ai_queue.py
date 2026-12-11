@@ -29,7 +29,7 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
-from common import LIVE, G, YTARGS, norm  # noqa: E402
+from common import LIVE, G, YTARGS, norm, _U  # noqa: E402
 
 HOME = Path.home()
 PRIO = Path(G) / "work" / "priority"           # builder + helpers
@@ -392,7 +392,7 @@ def error_runs_24h(artist, title):
 
 def dangling_songs():
     """coordinator 2026-12-11: songs live on the SSD; a symlink with a missing target means unplugged. Never build into an internal fallback."""
-    p = Path(LIVE); return p.is_symlink() and not p.exists()
+    return not (_U.songs_ok(Path(LIVE)) if _U else Path(LIVE).exists())
 
 
 def main():
