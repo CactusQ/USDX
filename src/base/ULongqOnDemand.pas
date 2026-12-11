@@ -5,7 +5,11 @@
  * Files in ~/.local/share/usdx_ai/ondemand (all paths from $HOME):
  *   requests.tsv   game appends "<epoch> TAB <query>"
  *   suggest.tsv    "#<epoch> TAB <query>" then "artist TAB title TAB seconds TAB group(A|T|M) TAB label" rows or "!<error>"; written by `ondemand.py --suggest`
- *   state.tsv      id, status(queued|working|ready|failed), query, info, epoch, step, pct, eta_s   (one row per request)
+ *   state.tsv      id, status(queued|working|ready|failed|acked), query, info, epoch, step, pct, eta_s   (one row per request;
+ *                  'acked' = played or dismissed, the list ignores it)
+ *   played.tsv     game appends the chart path of every song that reached the singing screen (ACK: leaves the downloads list)
+ *   dismissed.tsv  game appends "id TAB state-epoch" when the player removes a row (X / Backspace in the downloads list)
+ * A RETRY is another request line for the same query: the worker takes it as a fresh attempt (widened lyrics search).
  * The game never does network I/O: it spawns the helper detached and polls the files (1 stat per poll).
  *
  * Pure string helpers + small file I/O, no game units: tested by longq/odtest/odtest.pas.
@@ -17,6 +21,9 @@ interface
 {$IFDEF FPC}
   {$MODE Delphi}
 {$ENDIF}
+
+uses
+  Classes;
 
 type
   TLqOdReq = record
@@ -42,6 +49,15 @@ function LqOdParseState(const Text: UTF8String): TLqOdReqs;
 { Query = the query the suggestions belong to; Err <> '' when the helper reported an error }
 function LqOdParseSuggest(const Text: UTF8String; out Query, Err: UTF8String): TLqOdSugs;
 function LqOdFindReq(const Reqs: TLqOdReqs; const Query: UTF8String): integer;
+{ last two path components ("Artist - Title (quick)/Artist - Title.txt"): the same chart under another songs root still matches
+  (internal songs folder -> SongDir1 on the SSD). Finding 15668. }
+function LqOdPathTail(const Path: UTF8String): UTF8String;
+{ key of one state row for dismissed.tsv: "id TAB state-epoch" (a row that fails again later has a new epoch and shows again) }
+function LqOdDismissKey(const R: TLqOdReq): UTF8String;
+{ downloads-list ACK (operator 2026-12-11): True when the row must not be listed: status 'acked' (the worker pruned it), a ready
+  row whose chart was sung (PlayedTails = LqOdPathTail of every played.tsv line), or a ready/failed row the player dismissed
+  (Dismissed = LqOdDismissKey lines). Nil lists count as empty. }
+function LqOdReqHidden(const R: TLqOdReq; PlayedTails, Dismissed: TStrings): boolean;
 function LqOdFmtSecs(Secs: integer): UTF8String;     // 307 -> '5:07'
 function LqOdFmtEta(Eta: integer): UTF8String;       // 12 -> '12 s', 95 -> '2 min'
 function LqOdStepLabel(const Step: UTF8String): UTF8String;
@@ -67,10 +83,46 @@ function LqOdPollSuggest(var Sugs: TLqOdSugs; var Query, Err: UTF8String): boole
 implementation
 
 uses
-  Classes,
   DateUtils,
   SysUtils,
   Unix;
+
+function LqOdPathTail(const Path: UTF8String): UTF8String;
+var
+  I, Cuts: integer;
+  P: UTF8String;
+begin
+  P := Trim(Path);
+  Cuts := 0;
+  Result := P;
+  for I := Length(P) downto 1 do
+    if P[I] = '/' then
+    begin
+      Inc(Cuts);
+      if Cuts = 2 then
+      begin
+        Result := Copy(P, I + 1, MaxInt);
+        Exit;
+      end;
+    end;
+end;
+
+function LqOdDismissKey(const R: TLqOdReq): UTF8String;
+begin
+  Result := R.Id + #9 + IntToStr(R.Epoch);
+end;
+
+function LqOdReqHidden(const R: TLqOdReq; PlayedTails, Dismissed: TStrings): boolean;
+begin
+  Result := true;
+  if R.Status = 'acked' then
+    Exit;
+  if (R.Status = 'ready') and (PlayedTails <> nil) and (R.Info <> '') and (PlayedTails.IndexOf(LqOdPathTail(R.Info)) >= 0) then
+    Exit;
+  if ((R.Status = 'ready') or (R.Status = 'failed')) and (Dismissed <> nil) and (Dismissed.IndexOf(LqOdDismissKey(R)) >= 0) then
+    Exit;
+  Result := false;
+end;
 
 var
   StateAge, SugAge: longint;

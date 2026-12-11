@@ -32,6 +32,13 @@ function LqOdGameShowName(const R: TLqOdReq): UTF8String;
 function LqOdGameCompact(const R: TLqOdReq): UTF8String;
 { the request that belongs to a downloadable song (query 'Artist - Title'), or -1 }
 function LqOdGameFind(const Reqs: TLqOdReqs; const Query: UTF8String): integer;
+{ one request row by id; False when it is gone from the list }
+function LqOdGameReqById(const Id: UTF8String; out R: TLqOdReq): boolean;
+{ RETRY (operator 2026-12-11): ask for the same query again; the worker takes it as a fresh attempt. The row shows as queued at
+  once. True when a request line was written. }
+function LqOdGameRetry(const R: TLqOdReq): boolean;
+{ remove a finished row (ready or failed) from the list; the song stays in the library }
+procedure LqOdGameDismiss(const R: TLqOdReq);
 { the "N new" dot on the corner pill goes away once the Downloads list was opened }
 procedure LqOdGameMarkSeen;
 { filled bar }
@@ -85,6 +92,10 @@ var
   Unseen: integer = 0;
   ToastStart: array of cardinal;
   Played: TStringList = nil;  // charts sung once (played.tsv)
+  PlayedTails: TStringList = nil;   // LqOdPathTail of every played chart (ACK: a played download leaves the list)
+  Dismissed: TStringList = nil;     // dismissed.tsv keys (LqOdDismissKey)
+  Retrying: TStringList = nil;      // LqOdDismissKey of failed rows asked again; shown as queued until the worker rewrites the row
+  RetryAt: array of cardinal;
   MetaCache: TStringList;     // song dir=.ondemand.json text ('' = no on-demand song)
   MetaFlush: cardinal = 0;
 
@@ -156,30 +167,134 @@ begin
       Inc(Result);
 end;
 
+procedure LoadDismissed;
+begin
+  if Dismissed <> nil then
+    Exit;
+  Dismissed := TStringList.Create;
+  try
+    if FileExists(LqOdDir + '/dismissed.tsv') then
+      Dismissed.LoadFromFile(LqOdDir + '/dismissed.tsv');
+  except
+    Dismissed.Clear;
+  end;
+end;
+
+{ the state rows as the list shows them: played / dismissed / acked rows dropped, a failed row asked again shown as queued }
+function ListedReqs: TLqOdReqs;
+var
+  I, J, N: integer;
+begin
+  SetLength(Result, 0);
+  LoadPlayed;
+  LoadDismissed;
+  for I := 0 to High(Reqs) do
+  begin
+    if LqOdReqHidden(Reqs[I], PlayedTails, Dismissed) then
+      Continue;
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N] := Reqs[I];
+    if Result[N].Status = 'failed' then
+    begin
+      J := Retrying.IndexOf(LqOdDismissKey(Result[N]));
+      if (J >= 0) and (SDL_GetTicks - RetryAt[J] < 60000) then
+      begin
+        Result[N].Status := 'queued';
+        Result[N].Info := 'retrying';
+        Result[N].Step := 'download';
+        Result[N].Pct := 0;
+      end;
+    end;
+  end;
+end;
+
+function LqOdGameReqById(const Id: UTF8String; out R: TLqOdReq): boolean;
+var
+  L: TLqOdReqs;
+  I: integer;
+begin
+  Result := false;
+  L := ListedReqs;
+  for I := 0 to High(L) do
+    if L[I].Id = Id then
+    begin
+      R := L[I];
+      Exit(true);
+    end;
+end;
+
+{ show the state row the player saw as queued until the worker rewrites it (new epoch) when it takes the retry }
+procedure MarkRetry(const R: TLqOdReq);
+var
+  N: integer;
+begin
+  N := Retrying.IndexOf(LqOdDismissKey(R));
+  if N < 0 then
+  begin
+    N := Retrying.Add(LqOdDismissKey(R));
+    SetLength(RetryAt, Retrying.Count);
+  end;
+  RetryAt[N] := SDL_GetTicks;
+end;
+
+function LqOdGameRetry(const R: TLqOdReq): boolean;
+begin
+  Result := false;
+  if (R.Status = 'ready') or (LqOdCleanQuery(R.Query) = '') then
+    Exit;
+  Result := LqOdRequest(R.Query);
+  if Result and (R.Status = 'failed') then
+    MarkRetry(R);
+end;
+
+procedure LqOdGameDismiss(const R: TLqOdReq);
+var
+  F: TextFile;
+begin
+  if (R.Status <> 'ready') and (R.Status <> 'failed') then
+    Exit;
+  LoadDismissed;
+  Dismissed.Add(LqOdDismissKey(R));
+  try
+    ForceDirectories(LqOdDir);
+    AssignFile(F, LqOdDir + '/dismissed.tsv');
+    if FileExists(LqOdDir + '/dismissed.tsv') then
+      Append(F)
+    else
+      Rewrite(F);
+    WriteLn(F, LqOdDismissKey(R));
+    CloseFile(F);
+  except
+  end;
+end;
+
 function LqOdGameRequests: TLqOdReqs;
 var
   I, N, Pass, Recent: integer;
+  L: TLqOdReqs;
 begin
   SetLength(Result, 0);
+  L := ListedReqs;
   for Pass := 0 to 2 do
   begin
     Recent := 0;
     for I := High(Optimistic) downto 0 do
-      if (Pass = 1) and (LqOdFindReq(Reqs, Optimistic[I].Query) < 0) then
+      if (Pass = 1) and (LqOdFindReq(L, Optimistic[I].Query) < 0) then
       begin
         N := Length(Result);
         SetLength(Result, N + 1);
         Result[N] := Optimistic[I];
       end;
-    for I := High(Reqs) downto 0 do
+    for I := High(L) downto 0 do
     begin
-      if ((Pass = 0) and (Reqs[I].Status = 'working')) or
-         ((Pass = 1) and (Reqs[I].Status = 'queued')) or
-         ((Pass = 2) and ((Reqs[I].Status = 'ready') or (Reqs[I].Status = 'failed')) and (Recent < 4)) then
+      if ((Pass = 0) and (L[I].Status = 'working')) or
+         ((Pass = 1) and (L[I].Status = 'queued')) or
+         ((Pass = 2) and ((L[I].Status = 'ready') or (L[I].Status = 'failed')) and (Recent < 10)) then
       begin
         N := Length(Result);
         SetLength(Result, N + 1);
-        Result[N] := Reqs[I];
+        Result[N] := L[I];
         if Pass = 2 then
           Inc(Recent);
       end;
@@ -194,7 +309,13 @@ begin
   Result := LqOdRequest(Query);
   if not Result then
     Exit;
-  if (LqOdFindReq(Reqs, Query) >= 0) or (LqOdFindReq(Optimistic, Query) >= 0) then
+  N := LqOdFindReq(Reqs, Query);
+  if (N >= 0) and (Reqs[N].Status = 'failed') then
+  begin
+    MarkRetry(Reqs[N]);   // asking again for a failed download = RETRY: the line is written, show it as queued at once
+    Exit;
+  end;
+  if (N >= 0) or (LqOdFindReq(Optimistic, Query) >= 0) then
     Exit;
   N := Length(Optimistic);
   SetLength(Optimistic, N + 1);
@@ -254,18 +375,23 @@ end;
 
 { played.tsv: one chart path per line, every song that reached the singing screen once ("new" marker until first played) }
 procedure LoadPlayed;
+var
+  I: integer;
 begin
   if Played <> nil then
     Exit;
   Played := TStringList.Create;
   Played.Sorted := true;
   Played.Duplicates := dupIgnore;
+  PlayedTails := TStringList.Create;
   try
     if FileExists(LqOdDir + '/played.tsv') then
       Played.LoadFromFile(LqOdDir + '/played.tsv');
   except
     Played.Clear;
   end;
+  for I := 0 to Played.Count - 1 do
+    PlayedTails.Add(LqOdPathTail(Played[I]));
 end;
 
 procedure NotePlayed(const TxtPath: UTF8String);
@@ -276,6 +402,7 @@ begin
   if (TxtPath = '') or (Played.IndexOf(TxtPath) >= 0) then
     Exit;
   Played.Add(TxtPath);
+  PlayedTails.Add(LqOdPathTail(TxtPath));
   try
     AssignFile(F, LqOdDir + '/played.tsv');
     if FileExists(LqOdDir + '/played.tsv') then
@@ -630,7 +757,11 @@ initialization
   Handled := TStringList.Create;
   Toasts := TStringList.Create;
   MetaCache := TStringList.Create;
+  Retrying := TStringList.Create;
 finalization
+  Retrying.Free;
+  PlayedTails.Free;
+  Dismissed.Free;
   Handled.Free;
   Toasts.Free;
   MetaCache.Free;

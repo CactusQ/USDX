@@ -20,7 +20,6 @@ HOME = Path.home()
 AI = HOME / ".local/share/usdx_ai"
 OD = AI / "ondemand"
 DATA = Path(os.environ.get("USDX_DATA", HOME / "Library/Application Support/UltraStarDeluxe2026.2.0"))
-OUT_DIR = DATA / "songs" / "_QUICK_LYRICS"
 QUEUE_BIN = AI / "growth/bin/ai_queue.py"
 VPY = AI / "UltraSinger/.venv/bin/python"
 WORK = AI / "growth/work/aiq"
@@ -49,9 +48,13 @@ def set_header(lines, key, value):
     return out
 
 
-def pending(out_dir=OUT_DIR):
+def pending(out_dir=None):
     """[(quick folder, meta dict)] for on-demand songs that still have the quick chart"""
+    import ondemand   # F15668: SongDir1 aware, never the internal folder when the library volume is missing
+    out_dir = out_dir or ondemand.quick_dir()
     res = []
+    if out_dir is None:
+        return res
     for d in sorted(out_dir.glob("* (quick)")):
         mf = d / ".ondemand.json"
         if not mf.exists():

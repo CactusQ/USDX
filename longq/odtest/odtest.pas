@@ -1,7 +1,7 @@
 program odtest; // longq: unit asserts for ULongqOnDemand (headless, no game)
 {$MODE Delphi}
 uses SysUtils, Classes, ULongqOnDemand, ULongqVolume, ULongqState;
-var Fails: integer = 0; TL: TStringList; KK: UTF8String; LA, LB: double; R: TLqOdReqs; S: TLqOdSugs; Q, E: UTF8String;
+var Fails: integer = 0; TL, PT, DM: TStringList; RR: TLqOdReq; KK: UTF8String; LA, LB: double; R: TLqOdReqs; S: TLqOdSugs; Q, E: UTF8String;
 procedure Expect(Ok: boolean; const What: string);
 begin
   if Ok then WriteLn('PASS ', What) else begin WriteLn('FAIL ', What); Inc(Fails); end;
@@ -95,6 +95,30 @@ begin
   Expect(LqOdBadge('{'#10' "scored": "in_library:X - Y/X - Y.txt"'#10'}', true, '') = 'lyrics only', 'badge: in library');
   Expect(LqOdBadge('{"scored":"skipped:usdb_no_audio_source"}', false, '2019') = '2019 · NEW · lyrics only', 'badge: skipped + year');
   Expect(LqOdScoredValue('{"scored": 5}') = '', 'scored non-string ignored');
+  // finding 15668 (operator 2026-12-11): downloads list ACK + dismiss + retry rows
+  Expect(LqOdPathTail('/a/b/_QUICK_LYRICS/X - Y (quick)/X - Y.txt') = 'X - Y (quick)/X - Y.txt', 'tail: last two components');
+  Expect(LqOdPathTail('/Volumes/SSD/songs/_QUICK_LYRICS/X - Y (quick)/X - Y.txt'#10) = 'X - Y (quick)/X - Y.txt', 'tail: other root, trailing newline');
+  Expect(LqOdPathTail('only.txt') = 'only.txt', 'tail: no slash');
+  Expect(LqOdPathTail('') = '', 'tail: empty');
+  R := LqOdParseState('r1'#9'ready'#9'Q'#9'/old/songs/_QUICK_LYRICS/A - B (quick)/A - B.txt'#9'100'#9'done'#9'100'#9'0'#10 +
+                      'r2'#9'failed'#9'Q2'#9'no lyrics'#9'200'#10 + 'r3'#9'acked'#9'Q3'#9'x'#9'300'#10 + 'bad'#10 + 'r4'#9'ready'#9'Q4'#9'/p/C (quick)/C.txt'#9'400'#10);
+  Expect(Length(R) = 4, 'acked state row is parsed, junk skipped');
+  PT := TStringList.Create; DM := TStringList.Create;
+  Expect(not LqOdReqHidden(R[0], PT, DM) and not LqOdReqHidden(R[1], nil, nil), 'nothing played or dismissed: rows listed');
+  Expect(LqOdReqHidden(R[2], PT, DM), 'acked row hidden');
+  PT.Add(LqOdPathTail('/Volumes/SSD/songs/_QUICK_LYRICS/A - B (quick)/A - B.txt'));
+  Expect(LqOdReqHidden(R[0], PT, DM), 'ready row whose chart was played (other songs root) is hidden');
+  Expect(not LqOdReqHidden(R[3], PT, DM), 'other ready rows stay');
+  RR := R[1]; RR.Status := 'queued';
+  PT.Add(LqOdPathTail(RR.Info));
+  Expect(not LqOdReqHidden(RR, PT, DM), 'only ready rows are hidden by played');
+  DM.Add(LqOdDismissKey(R[1]));
+  Expect(LqOdReqHidden(R[1], PT, DM), 'dismissed failed row hidden');
+  RR := R[1]; RR.Epoch := 201;
+  Expect(not LqOdReqHidden(RR, PT, DM), 'failed again later (new epoch): shown again');
+  RR := R[3]; RR.Status := 'working'; DM.Add(LqOdDismissKey(RR));
+  Expect(not LqOdReqHidden(RR, PT, DM), 'a running row can not be dismissed');
+  PT.Free; DM.Free;
   WriteLn('unit fails=', Fails);
   if Fails > 0 then Halt(1);
 end.

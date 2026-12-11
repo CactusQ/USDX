@@ -75,8 +75,16 @@ class T(unittest.TestCase):
 
     def test_retry_only_failed_and_newer_request(self):
         self.assertTrue(od.is_pending(None, 5))
-        self.assertFalse(od.is_pending(["i", "ready", "q", "", "10"], 99))
-        self.assertFalse(od.is_pending(["i", "working", "q", "", "10"], 99))
+        self.assertFalse(od.is_pending(["i", "ready", "q", __file__, "10"], 99))   # chart exists: nothing to do
+        self.assertTrue(od.is_pending(["i", "ready", "q", "/gone/x.txt", "10"], 99))   # asked again and the chart is gone: rebuild
+        self.assertFalse(od.is_pending(["i", "ready", "q", "/gone/x.txt", "10"], 5))
+        # F15668: a queued/working row at worker start is an orphan of a killed run (Frost Children Electric sat queued 12-01..12-11)
+        self.assertTrue(od.is_pending(["i", "working", "q", "", "10"], 5))
+        self.assertTrue(od.is_pending(["i", "queued", "q", "waiting in line", "10"], 5))
+        # retry is clock-free via the request-line count the last attempt saw
+        self.assertTrue(od.is_pending(["i", "failed", "q", "x", "10"], 5, 2, 1))
+        self.assertFalse(od.is_pending(["i", "failed", "q", "x", "10"], 99, 1, 1))
+        self.assertTrue(od.is_pending(["i", "acked", "q", "x", "10"], 5, 3, 2))
         self.assertTrue(od.is_pending(["i", "failed", "q", "x", "10"], 11))
         self.assertFalse(od.is_pending(["i", "failed", "q", "x", "10"], 10))
 
@@ -203,6 +211,137 @@ class T(unittest.TestCase):
         bf.mark(q, {"artist": "A"}, scored="error:timed out", tries=bf.MAX_TRIES)
         self.assertEqual(bf.pending(root), [])
 
+
+
+class DownloadsFixTests(unittest.TestCase):
+    """F15668 (operator 2026-12-11 "the downloads section doesnt work"): SongDir1, retry widening, orphans, ACK. One test per step;
+    the whole chain runs in test_e2e.py."""
+    def setUp(self):
+        import tempfile
+        self.t = Path(tempfile.mkdtemp())
+        self.keep = (od.DATA, od.OD, od.SONGS, od.REQ, od.STATE)
+        od.DATA, od.OD, od.SONGS = self.t / "data", self.t / "od", self.t / "data/songs"
+        od.REQ, od.STATE = od.OD / "requests.tsv", od.OD / "state.tsv"
+        od.DATA.mkdir(); od.OD.mkdir()
+
+    def tearDown(self):
+        import shutil
+        od.DATA, od.OD, od.SONGS, od.REQ, od.STATE = self.keep
+        shutil.rmtree(self.t, True)
+
+    def cfg(self, text):
+        (od.DATA / "config.ini").write_text(text, encoding="utf-8")
+
+    def test_songdir1_parsing(self):
+        self.assertEqual(od.songdir1(), "")                                        # no config.ini
+        self.cfg("[Sound]\nSongDir1=/wrong\n[Directories]\nsongdir1= /Volumes/X/songs \nWebScoresDir=\n")
+        self.assertEqual(od.songdir1(), "/Volumes/X/songs")                          # right section, trimmed, key case-insensitive
+        self.cfg("[Directories]\nSongDir1=\n")
+        self.assertEqual(od.songdir1(), "")
+
+    def test_quick_dir_never_falls_back_to_internal(self):
+        ok = self.t / "ssd"; ok.mkdir()
+        self.cfg(f"[Directories]\nSongDir1={ok}\n")
+        self.assertEqual(od.quick_dir(), ok / "_QUICK_LYRICS")
+        self.cfg(f"[Directories]\nSongDir1={self.t}/Volumes/gone/songs\n")
+        od.SONGS.mkdir(); (od.SONGS / "_NEW_AI").mkdir()                           # a perfectly usable internal folder exists
+        self.assertIsNone(od.quick_dir())                                          # volume missing: skip, not internal
+        self.cfg("[Directories]\nSongDir1=\n")
+        self.assertEqual(od.quick_dir(), od.SONGS / "_QUICK_LYRICS")               # unset: the default folder
+        (od.SONGS / "_NEW_AI").rmdir()
+        self.assertIsNone(od.quick_dir())                                          # EMPTY real default folder = library moved away
+        od.SONGS.rmdir(); os.symlink(self.t / "nowhere", od.SONGS)
+        self.assertIsNone(od.quick_dir())                                          # dangling default link
+        os.unlink(od.SONGS); (self.t / "ssd2").mkdir(); os.symlink(self.t / "ssd2", od.SONGS)
+        self.assertEqual(od.quick_dir(), od.SONGS / "_QUICK_LYRICS")               # default folder is a link to the SSD: fine
+
+    def test_query_variants_widen_only_on_retry(self):
+        q = "IU - Good day (좋은 날)"
+        self.assertEqual(od.query_variants(q, 0), [q])
+        v = od.query_variants(q, 1)
+        self.assertEqual(v[0], q)
+        for want in ("IU - Good day", "좋은 날", "IU 좋은 날"):
+            self.assertIn(want, v)
+        self.assertEqual(len(v), len(set(v)))
+        self.assertIn("Some Song", od.query_variants("Some Song feat. Other Guy", 1))
+        self.assertEqual(od.query_variants("Plain Song", 1), ["Plain Song"])
+
+    def test_resolve_tries_variants_in_order(self):
+        calls = []
+        keep = (od.search_many, od.pick_candidate)
+        od.search_many = lambda v: calls.append(v) or [v]
+        od.pick_candidate = lambda v, res: {"hit": v} if v == "Wide Song" else None
+        try:
+            self.assertEqual(od.resolve("Wide Song (Alt)", 0), (None, "Wide Song (Alt)"))
+            self.assertEqual(calls, ["Wide Song (Alt)"])
+            self.assertEqual(od.resolve("Wide Song (Alt)", 1), ({"hit": "Wide Song"}, "Wide Song"))
+        finally:
+            od.search_many, od.pick_candidate = keep
+
+    def test_install_stage_across_volumes_puts_chart_last(self):
+        # F15668: SongDir1 on the SSD, stage dir on the internal disk: rename raised EXDEV and the build failed
+        import errno
+        stage, final = self.t / "stage", self.t / "ssd" / "X - Y (quick)"
+        stage.mkdir(); final.parent.mkdir()
+        for n in ("X - Y.mp3", "cover.jpg", ".ondemand.json", "X - Y.txt"):
+            (stage / n).write_text(n)
+        real, orig = Path.rename, []
+        def boom(self_, tgt):
+            raise OSError(errno.EXDEV, "Cross-device link")
+        Path.rename = boom
+        try:
+            od.install_stage(stage, final, "X - Y")
+        finally:
+            Path.rename = real
+        self.assertEqual(sorted(p.name for p in final.iterdir()), [".ondemand.json", "X - Y.mp3", "X - Y.txt", "cover.jpg"])
+        self.assertEqual((final / "X - Y.txt").read_text(), "X - Y.txt")
+        self.assertFalse(stage.exists())
+        # any other OSError still surfaces
+        stage.mkdir()
+        Path.rename = lambda s_, t: (_ for _ in ()).throw(OSError(errno.EACCES, "no"))
+        try:
+            with self.assertRaises(OSError):
+                od.install_stage(stage, self.t / "ssd" / "Z", "Z")
+        finally:
+            Path.rename = real
+
+    def test_tail_matches_same_song_under_another_root(self):
+        self.assertEqual(od.tail("/a/b/_QUICK_LYRICS/X - Y (quick)/X - Y.txt"), "X - Y (quick)/X - Y.txt")
+        self.assertEqual(od.tail("/Volumes/SSD/songs/_QUICK_LYRICS/X - Y (quick)/X - Y.txt\n"), "X - Y (quick)/X - Y.txt")
+
+    def test_migrate_paths_rewrites_only_when_file_found(self):
+        qd = self.t / "ssd/_QUICK_LYRICS"
+        (qd / "A - B (quick)").mkdir(parents=True)
+        (qd / "A - B (quick)/A - B.txt").write_text("x")
+        old = "/old/songs/_QUICK_LYRICS/A - B (quick)/A - B.txt"
+        rows = {"r1": ["r1", "ready", "q", old, "1", "done", "100", "0"], "r2": ["r2", "ready", "q", "/old/Z (quick)/Z.txt", "1", "done", "100", "0"]}
+        self.assertEqual(od.migrate_paths(rows, qd), 1)
+        self.assertEqual(rows["r1"][3], str(qd / "A - B (quick)/A - B.txt"))
+        self.assertEqual(rows["r2"][3], "/old/Z (quick)/Z.txt")                       # not found anywhere: untouched
+
+    def test_prune_acked_played_and_dismissed_only(self):
+        (od.OD / "played.tsv").write_text("garbage\n/x/songs/_QUICK_LYRICS/A - B (quick)/A - B.txt\n")
+        (od.OD / "dismissed.tsv").write_text("f1\t100\nbad\nf2\tnotanumber\n")
+        mk = lambda i, st, info, ep="100": [i, st, "q", info, ep, "done", "100", "0"]
+        rows = {"r1": mk("r1", "ready", "/y/_QUICK_LYRICS/A - B (quick)/A - B.txt"), "r2": mk("r2", "ready", "/y/C (quick)/C.txt"),
+                "f1": mk("f1", "failed", "no lyrics"), "f2": mk("f2", "failed", "no lyrics"), "f3": mk("f3", "failed", "no lyrics"),
+                "f4": mk("f4", "queued", "waiting", "100")}
+        self.assertEqual(od.prune_acked(rows), 2)
+        self.assertEqual({k: v[1] for k, v in rows.items()}, {"r1": "acked", "r2": "ready", "f1": "acked", "f2": "failed", "f3": "failed", "f4": "queued"})
+        rows["f1"][1], rows["f1"][4] = "failed", "101"                                # failed again after the dismiss: visible again
+        self.assertEqual(od.prune_acked(rows), 0)
+
+    def test_set_state_keeps_seen_across_updates(self):
+        rows = {}
+        od.set_state(rows, "r1", "queued", "q", "w", "download", 0, 0, seen=3)
+        od.set_state(rows, "r1", "working", "q", "w", "download", 10, 5)
+        self.assertEqual(od.read_json("r1")["seen"], 3)
+
+    def test_read_requests_counts_lines_and_skips_junk(self):
+        (od.OD / "requests.tsv").write_text("5\tA B\nnotab\nx\tA  B\n7\t\n9\tC D\n")
+        got = {r[0]: r for r in od.read_requests()}
+        self.assertEqual(got[od.req_id("A B")][3], 2)
+        self.assertEqual(len(got), 2)
 
 
 class KoreanQuery(unittest.TestCase):

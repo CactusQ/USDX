@@ -62,6 +62,7 @@ type
       fRowKind: array of integer;     // RK_*
       fRowIdx: array of integer;      // chip index / suggestion index
       fRowText, fRowStat: array of UTF8String;
+      fRowId: array of UTF8String;    // request id of a RK_REQ row (retry / dismiss / jump), else ''
       fRowPct: array of integer;      // progress bar of a request row, -1 none
       fHadTop: boolean;
       fSubMenu: boolean;
@@ -83,6 +84,12 @@ type
       procedure CloseSub;
       procedure PollSuggest;
       procedure EnterRow;
+      // downloads list actions (operator 2026-12-11): Enter on a ready row jumps to the song, on a failed row retries;
+      // R retries, X / Delete / Backspace removes a finished row
+      procedure RetrySelected;
+      procedure DismissSelected;
+      procedure JumpToSong(const R: TLqOdReq);
+      function SelectedReq(out R: TLqOdReq): boolean;
       function SelectableRow(I: integer): boolean;
       procedure MoveSel(Dir: integer);
       function DownloadWanted: UTF8String;
@@ -151,8 +158,16 @@ begin
 
     // check special keys
     case PressedKey of
+      SDLK_r:
+        RetrySelected;
+      SDLK_x,
+      SDLK_DELETE:
+        DismissSelected;
+
       SDLK_BACKSPACE:
         begin
+          if fSubMenu then
+            DismissSelected;
           if (Interaction = 0) and (not fSubMenu) and (Length(Button[0].Text[0].Text) > 0) then
           begin
             Button[0].Text[0].DeleteLastLetter();
@@ -405,7 +420,7 @@ end;
 
 function TScreenSongJumpto.SelectableRow(I: integer): boolean;
 begin
-  Result := (I >= 0) and (I < Length(fRowKind)) and (fRowKind[I] in [RK_CHIP, RK_DOWNLOAD, RK_REQUESTS, RK_SONG]);
+  Result := (I >= 0) and (I < Length(fRowKind)) and (fRowKind[I] in [RK_CHIP, RK_DOWNLOAD, RK_REQUESTS, RK_SONG, RK_REQ]);
 end;
 
 procedure TScreenSongJumpto.MoveSel(Dir: integer);
@@ -439,6 +454,8 @@ var
     SetLength(fRowText, N + 1);
     SetLength(fRowStat, N + 1);
     SetLength(fRowPct, N + 1);
+    SetLength(fRowId, N + 1);
+    fRowId[N] := '';
     fRowKind[N] := Kind;
     fRowIdx[N] := Idx;
     fRowText[N] := Text;
@@ -457,6 +474,7 @@ begin
   SetLength(fRowText, 0);
   SetLength(fRowStat, 0);
   SetLength(fRowPct, 0);
+  SetLength(fRowId, 0);
   Top := 0;
   Q := DownloadWanted;
   // download row on top (operator 16:47): only once a search for this text was started
@@ -516,6 +534,8 @@ var
     SetLength(fRowText, N + 1);
     SetLength(fRowStat, N + 1);
     SetLength(fRowPct, N + 1);
+    SetLength(fRowId, N + 1);
+    fRowId[N] := '';
     fRowKind[N] := Kind;
     fRowIdx[N] := Idx;
     fRowText[N] := Text;
@@ -529,6 +549,7 @@ begin
   SetLength(fRowText, 0);
   SetLength(fRowStat, 0);
   SetLength(fRowPct, 0);
+  SetLength(fRowId, 0);
   Reqs := LqOdGameRequests;
   // running and queued requests first, so they stay in view (operator 2026-11-29: a "Downloads" header with nothing
   // under it); finished ones only count when they are still recent
@@ -544,6 +565,7 @@ begin
       else
         J := Reqs[I].Pct;
       Add(RK_REQ, I, LqOdGameShowName(Reqs[I]), LqOdGameCompact(Reqs[I]), J);
+      fRowId[High(fRowId)] := Reqs[I].Id;
       if Reqs[I].Status = 'ready' then
         fRowIdx[High(fRowIdx)] := -1; // fully lit
     end;
@@ -597,7 +619,8 @@ begin
               fRowPct[High(fRowPct)] := 0
             else
               fRowPct[High(fRowPct)] := Reqs[J].Pct;
-            fRowIdx[High(fRowIdx)] := I + 100000; // marks "requested": Enter does nothing
+            if Reqs[J].Status <> 'failed' then
+              fRowIdx[High(fRowIdx)] := I + 100000; // marks "requested": Enter does nothing (a failed one: Enter retries)
           end;
         end;
     end;
@@ -626,15 +649,63 @@ begin
   UpdateTagRows;
 end;
 
+function TScreenSongJumpto.SelectedReq(out R: TLqOdReq): boolean;
+begin
+  Result := (fTagSel >= 0) and (fTagSel < Length(fRowKind)) and (fRowKind[fTagSel] = RK_REQ) and
+            (fTagSel < Length(fRowId)) and (fRowId[fTagSel] <> '') and LqOdGameReqById(fRowId[fTagSel], R);
+end;
+
+procedure TScreenSongJumpto.RetrySelected;
+var
+  Rq: TLqOdReq;
+begin
+  if fSubMenu and SelectedReq(Rq) then
+    LqOdGameRetry(Rq);
+end;
+
+procedure TScreenSongJumpto.DismissSelected;
+var
+  Rq: TLqOdReq;
+begin
+  if fSubMenu and SelectedReq(Rq) then
+    LqOdGameDismiss(Rq);
+end;
+
+{ ready row: close the downloads list and filter the song list to that song (the search box holds "Artist Title") }
+procedure TScreenSongJumpto.JumpToSong(const R: TLqOdReq);
+begin
+  CloseSub;
+  Button[0].Text[0].Text := StringReplace(LqOdGameShowName(R), ' - ', ' ', [rfReplaceAll]);
+  Refilter;
+  ScreenSong.NextRandomSearchIdx := CatSongs.VisibleSongs;
+  if fVisSongs > 0 then
+  begin
+    SetLength(fTagNames, 0);
+    SetLength(fRowKind, 0);
+    fTagSel := -1;
+    Visible := false;
+    AudioPlayback.PlaySound(SoundLib.Back);
+  end;
+end;
+
 procedure TScreenSongJumpto.EnterRow;
 var
   Sg: TLqOdSug;
+  Rq: TLqOdReq;
 begin
   if (fTagSel < 0) or (fTagSel >= Length(fRowKind)) then
     Exit;
   case fRowKind[fTagSel] of
     RK_CHIP: ApplyTag(fRowIdx[fTagSel]); // picked tag becomes a filter chip, search stays open
     RK_DOWNLOAD, RK_REQUESTS: OpenSub;
+    RK_REQ:
+      if SelectedReq(Rq) then
+      begin
+        if Rq.Status = 'ready' then
+          JumpToSong(Rq)
+        else if Rq.Status = 'failed' then
+          LqOdGameRetry(Rq);
+      end;
     RK_SONG:
       if fRowIdx[fTagSel] < 100000 then
       begin
@@ -765,6 +836,7 @@ var
   PX, PY, PW, RX, RW, RY, StatW, Fill: single;
   S, St: UTF8String;
   Lit: boolean;
+  Rq: TLqOdReq;
 begin
   Renderer.ClearFrameBuffer(CLEAR_DEPTH);
   for I := 0 to High(fTagRow) do
@@ -851,6 +923,30 @@ begin
       SetFontPos(RX + RW - StatW - 6, RY + 3);
       PrintText(St);
     end;
+  end;
+  if fSubMenu then
+  begin
+    // key help of the downloads list (operator 2026-12-11), one line under the panel
+    S := 'Esc: back';
+    if SelectedReq(Rq) then
+    begin
+      if Rq.Status = 'ready' then
+        S := 'Enter: go to song   X: remove   Esc: back'
+      else if Rq.Status = 'failed' then
+        S := 'Enter or R: retry   X: remove   Esc: back'
+      else
+        S := 'R: retry if stuck   Esc: back';
+    end;
+    S := FitText(S, PW - 16);
+    RY := PY + 8 + ROW_H * RowCount + 2;
+    Renderer.DrawQuad(PX, RY, 0.98, PW, 24, 0, 0, 0, 0.88);
+    SetFontFamily(0);
+    SetFontStyle(ftRegular);
+    SetFontItalic(false);
+    SetFontSize(18);
+    SetFontColor(0.6, 0.8, 1, 1);
+    SetFontPos(PX + 8, RY + 3);
+    PrintText(S);
   end;
   Renderer.DepthTest := true;
 end;

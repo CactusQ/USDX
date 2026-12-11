@@ -26,7 +26,7 @@ usage:  ondemand.py --once                 process every pending request (Launch
         ondemand.py --build "<query>" [--out DIR]   build one song into DIR (default scratch), print per-step seconds; no state
 Host notes: Mac-only today (needs the usdx_ai pipeline + arm64 venv python for yt-dlp deps); every path comes from $HOME.
 Tests: ondemand/test_ondemand.py (pure functions, no network)."""
-import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse, urllib.request
+import argparse, errno, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import usdx_state
@@ -36,10 +36,28 @@ AI = HOME / ".local/share/usdx_ai"
 OD = AI / "ondemand"
 REQ, STATE = OD / "requests.tsv", OD / "state.tsv"
 UPGRADE = OD / "requests_ondemand_upgrade.tsv"
-PRIO = AI / "growth/work/priority"
+PRIO = Path(os.environ.get("USDX_PRIO", AI / "growth/work/priority"))   # env seams (USDX_PRIO/USDX_YTDLP/USDX_LRCLIB_URL): test_e2e.py
 DATA = Path(os.environ.get("USDX_DATA", HOME / "Library/Application Support/UltraStarDeluxe2026.2.0"))
 SONGS = DATA / "songs"
-OUT_DIR = SONGS / "_QUICK_LYRICS"
+LRCLIB = os.environ.get("USDX_LRCLIB_URL", "https://lrclib.net")
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "chartfix"))
+import usdx_songs_dir as sd1          # the ONE songs-dir resolver (coordinator 2026-12-11), not a second copy
+
+
+def songdir1(data=None):
+    """config.ini [Directories] SongDir1 ('' when unset), via the shared resolver."""
+    d = sd1.songs_dir(data or DATA)
+    return "" if d == Path(data or DATA) / "songs" else str(d)
+
+
+def quick_dir():
+    """Where new on-demand charts go: <songs dir>/_QUICK_LYRICS, songs dir = SongDir1 else <data>/songs. None = skip and log:
+    the volume/folder is missing, or the default folder is an empty real dir (the library moved away). NEVER falls back to the
+    internal folder (operator 2026-12-11 F15668: the SSD is the only copy of the library)."""
+    d = sd1.songs_dir(DATA)
+    return d / "_QUICK_LYRICS" if sd1.songs_ok(d, DATA) else None
 
 
 def songs_ready(p=None):
@@ -130,7 +148,7 @@ def game_in_front():
 def notify(title, text):
     """macOS notification (operator 2026-11-29: he must see the end of a request even outside the game). Never raises.
     Skipped while the game is frontmost: the game shows its own small toast at the next calm moment."""
-    if not shutil.which("osascript") or game_in_front() or usdx_state.is_singing():
+    if os.environ.get("USDX_OD_QUIET") or not shutil.which("osascript") or game_in_front() or usdx_state.is_singing():
         return
     q = lambda x: str(x).replace("\\", " ").replace('"', "'")[:160]
     try:
@@ -153,13 +171,20 @@ def friendly_reason(err):
     return "something went wrong"
 
 
+def read_json(rid):
+    try:
+        return json.loads((OD / f"{rid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def set_state(rows, rid, status, query, info="", step="", pct=0, eta=0, **extra):
     """Update the row the game polls and the per-request JSON. info = reason or label; never contains tabs/newlines."""
     info = info.replace("\t", " ").replace("\n", " ")[:300]
     rows[rid] = [rid, status, query.replace("\t", " "), info, str(int(time.time())), step, str(int(pct)), str(int(eta))]
     write_state(rows)
-    j = dict(id=rid, query=query, status=status, step=step, pct=int(pct), eta_s=int(eta),
-             error=info if status == "failed" else "", txt=info if status == "ready" else "", updated=int(time.time()), **extra)
+    j = {**read_json(rid), **dict(id=rid, query=query, status=status, step=step, pct=int(pct), eta_s=int(eta),
+         error=info if status == "failed" else "", txt=info if status == "ready" else "", updated=int(time.time()), **extra)}
     tmp = OD / f"{rid}.json.tmp"
     tmp.write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8")
     tmp.replace(OD / f"{rid}.json")
@@ -199,7 +224,7 @@ def add_request(query):
 
 # ---------------------------------------------------------------- resolve (lrclib)
 def lrclib_search(query):
-    u = "https://lrclib.net/api/search?" + urllib.parse.urlencode({"q": query})
+    u = LRCLIB + "/api/search?" + urllib.parse.urlencode({"q": query})
     return json.load(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "usdx-ondemand/1.0"}), timeout=30))
 
 
@@ -437,6 +462,8 @@ class creep:
 
 # ---------------------------------------------------------------- audio (yt-dlp)
 def yt_cmd():
+    if os.environ.get("USDX_YTDLP"):          # test seam: a stub yt-dlp (no network)
+        return [os.environ["USDX_YTDLP"], "--ignore-config"], dict(os.environ)
     deno = VPY.with_name("deno")
     base = [str(VPY), "-m", "yt_dlp"] if (YTPKG / "yt_dlp/__main__.py").is_file() else ["yt-dlp"]
     args = ["--ignore-config", "--socket-timeout", "12", "--retries", "2", "--extractor-retries", "1"]
@@ -556,7 +583,62 @@ def generated_cover(artist, title, out):
 
 
 # ---------------------------------------------------------------- one song
-def build_song(query, dest_root, timings=None, prog=None):
+def install_stage(stage, final, base):
+    """Move the staged folder to its place. SongDir1 is usually another volume (SSD) than the stage dir: rename fails with EXDEV
+    ('Cross-device link', F15668: Frost Children Electric failed 12-11 right after the SSD move). Then copy everything, the chart
+    LAST via a tmp name and an atomic replace, so the game never sees a chart without its audio."""
+    try:
+        stage.rename(final)
+        return
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+    final.mkdir(parents=True)
+    for f in sorted(stage.iterdir(), key=lambda x: x.name == f"{base}.txt"):
+        if f.name == f"{base}.txt":
+            shutil.copy2(f, final / f".{f.name}.tmp")
+            os.replace(final / f".{f.name}.tmp", final / f.name)
+        else:
+            shutil.copy2(f, final / f.name)
+    shutil.rmtree(stage, ignore_errors=True)
+
+
+class AlreadyBuilt(RuntimeError):
+    """The chart folder exists: that is a success for the request (F15668: it showed as a failure), not an error."""
+    def __init__(self, txt):
+        super().__init__(f"already built: {txt.parent.name}")
+        self.txt = txt
+
+
+def query_variants(query, attempt=0):
+    """Queries to try against lrclib. First try = the query as typed. A retry (attempt >= 1) widens "no synced lyrics" with the
+    bracket-stripped query, each bracketed alt title (Hangul/romanized: "Good day (좋은 날)"), the artist + that alt title, and
+    the query without a "feat." tail (operator 2026-12-11, F15668)."""
+    out = [" ".join(query.split())]
+    if attempt >= 1:
+        base = " ".join(re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", query).split())
+        alts = [" ".join((a or b).split()) for a, b in re.findall(r"\((.*?)\)|\[(.*?)\]", query)]
+        head = re.split(r"\s+[-\u2013\u2014]\s+", base, 1)[0] if re.search(r"\s[-\u2013\u2014]\s", base) else ""
+        feat = " ".join(re.sub(r"\b(feat|ft|featuring)\b\.?.*$", "", base, flags=re.I).split())
+        out += [base, feat] + alts + ([f"{head} {a}" for a in alts] if head else [])
+    seen, res = set(), []
+    for v in out:
+        if v and norm(v) and v not in seen:
+            seen.add(v)
+            res.append(v)
+    return res
+
+
+def resolve(query, attempt=0):
+    """(record, query variant that matched) or (None, query)."""
+    for v in query_variants(query, attempt):
+        rec = pick_candidate(v, search_many(v))
+        if rec:
+            return rec, v
+    return None, query
+
+
+def build_song(query, dest_root, timings=None, prog=None, attempt=0):
     """Build one song folder under dest_root. Returns (folder, info dict). Raises on failure."""
     timings = timings if timings is not None else {}
     prog = prog or Progress()
@@ -572,16 +654,16 @@ def build_song(query, dest_root, timings=None, prog=None):
         raise RuntimeError("disk under 30 GB")
     prog.update("download", 0.02, force=True)
     with creep(prog, "download", 0.02, 0.06, 15):
-        rec = step("resolve", lambda: pick_candidate(query, search_many(query)))
+        rec, matched = step("resolve", lambda: resolve(query, attempt))
     if not rec:
-        raise RuntimeError("no synced lyrics found for this request")
-    artist, title = clean_record(set(norm(query).split()), rec)
+        raise RuntimeError("no synced lyrics found for this request" + (" (widened search too)" if attempt else ""))
+    artist, title = clean_record(set(norm(matched).split()), rec)
     dur = float(rec["duration"])
     base = safe(f"{artist} - {title}")
     prog.label = f"{artist} - {title}"
     final = dest_root / f"{base} (quick)"
     if final.exists() and list(final.glob("*.txt")):
-        raise RuntimeError(f"already built: {final.name}")
+        raise AlreadyBuilt(sorted(final.glob("*.txt"))[0])
     prog.update("download", 0.06, force=True)
     OD.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="work-", dir=str(OD)))
@@ -611,7 +693,7 @@ def build_song(query, dest_root, timings=None, prog=None):
                                                               cover=cover_src, level="lyrics-only", built=time.strftime("%F %T")), indent=1))
         dest_root.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(final, ignore_errors=True)
-        stage.rename(final)
+        install_stage(stage, final, base)
         try:   # loudness row for the in-game normaliser (read-only on the audio, operator 2026-11-29); never fails a build
             import loudness_scan
             rows = loudness_scan.load()
@@ -632,10 +714,10 @@ def build_song(query, dest_root, timings=None, prog=None):
 
 # ---------------------------------------------------------------- worker
 def read_requests():
-    """[(rid, query, latest request epoch)] in first-seen order."""
+    """[(rid, query, latest request epoch, number of request lines)] in first-seen order."""
     out = {}
     if REQ.exists():
-        for ln in REQ.read_text(encoding="utf-8").splitlines():
+        for ln in REQ.read_text(encoding="utf-8", errors="replace").splitlines():
             p = ln.split("\t", 1)
             if len(p) == 2 and norm(p[1]):
                 try:
@@ -643,40 +725,112 @@ def read_requests():
                 except ValueError:
                     ep = 0
                 rid = req_id(p[1])
-                out[rid] = (rid, " ".join(p[1].split()), max(ep, out.get(rid, (0, 0, 0))[2]))
+                old = out.get(rid, (0, 0, 0, 0))
+                out[rid] = (rid, " ".join(p[1].split()), max(ep, old[2]), old[3] + 1)
     return list(out.values())
 
 
-def is_pending(row, req_epoch):
-    """New request, or a failed one asked for again after the failure (retry)."""
-    return row is None or (row[1] == "failed" and req_epoch > int(row[4] or 0))
+def is_pending(row, req_epoch, count=1, seen=None):
+    """What the worker still has to do for one request (F15668, operator 2026-12-11 "downloads section doesnt work"):
+      - no row yet                        -> new request
+      - queued/working                    -> ORPHAN: this runs under the worker lock, so nobody is building it (a killed run left
+                                             "Frost Children Electric" queued from 12-01 to 12-11); build it again
+      - failed / acked / ready-but-gone   -> only when asked again after the last attempt (RETRY: the game appends a request line).
+        'seen' = request lines the last attempt had seen (clock-free); rows from before it existed fall back to the epoch."""
+    if row is None or row[1] in ("queued", "working"):
+        return True
+    again = count > seen if seen is not None else req_epoch > int(row[4] or 0)
+    if row[1] in ("failed", "acked"):
+        return again
+    return row[1] == "ready" and again and not Path(row[3]).is_file()
+
+
+def tail(path):
+    """folder/file of a chart path: the same song under another songs root (internal -> SSD) still matches."""
+    p = Path(str(path).strip())
+    return "/".join(p.parts[-2:])
+
+
+def migrate_paths(rows, qd):
+    """ready rows whose chart moved (internal songs -> SongDir1): rewrite the path when the file is found under quick_dir."""
+    n = 0
+    for r in rows.values():
+        if r[1] == "ready" and r[3] and not Path(r[3]).is_file():
+            cand = qd / Path(r[3]).parent.name / Path(r[3]).name
+            if cand.is_file():
+                r[3] = str(cand)
+                j = read_json(r[0])
+                if j:
+                    j["txt"] = str(cand)
+                    (OD / f"{r[0]}.json").write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8")
+                n += 1
+    return n
+
+
+def prune_acked(rows):
+    """ACK (operator 2026-12-11): a ready row whose chart is in played.tsv (the game writes it when the song reaches the singing
+    screen) leaves the downloads list; so does a row the player dismissed (dismissed.tsv: 'id TAB state-epoch'). The song folder is
+    never touched. Row becomes status 'acked' (the game's list ignores it) so requests.tsv does not queue it again."""
+    played, gone = set(), {}
+    for name, fn in (("played.tsv", lambda ln: played.add(tail(ln))),
+                     ("dismissed.tsv", lambda ln: gone.__setitem__(ln.split("\t")[0], int(ln.split("\t")[1])))):
+        try:
+            for ln in (OD / name).read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    if ln.strip():
+                        fn(ln)
+                except (ValueError, IndexError):
+                    pass          # malformed row: skipped
+        except OSError:
+            pass
+    n = 0
+    for r in rows.values():
+        if (r[1] == "ready" and r[3] and tail(r[3]) in played) or (r[1] in ("ready", "failed") and int(r[4] or 0) <= gone.get(r[0], -1)):
+            r[1] = "acked"
+            j = read_json(r[0])
+            if j:
+                j["status"] = "acked"
+                (OD / f"{r[0]}.json").write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8")
+            n += 1
+    return n
 
 
 def process_pending():
-    if not songs_ready():
-        print("songs folder is a dangling symlink (SSD missing): skipping, requests stay queued"); return 0
     OD.mkdir(parents=True, exist_ok=True)
     lock = open(OD / ".lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         print("another worker is running"); return 0
+    qd = quick_dir()
+    rows = read_state()
+    if qd is None:
+        print(f"SKIP: song folder unavailable (SongDir1={songdir1() or '<unset>'} volume missing or songs link dangling); "
+              "no internal fallback, requests stay queued", flush=True)
+        for rid, q, ep, cnt in read_requests():
+            if rid not in rows:
+                set_state(rows, rid, "queued", q, "waiting for the song drive", "download", 0, 0, seen=0)
+        return 0
+    if migrate_paths(rows, qd) | prune_acked(rows):
+        write_state(rows)
     done = 0
     while True:
         rows = read_state()
-        pending = [(rid, q) for rid, q, ep in read_requests() if is_pending(rows.get(rid), ep)]
-        for rid, q in pending:                       # show every queued request to the game at once
-            if rid not in rows or rows[rid][1] == "failed":
-                set_state(rows, rid, "queued", q, "waiting in line", "download", 0, 12 * (pending.index((rid, q)) + 1))
+        pending = [(rid, q, cnt) for rid, q, ep, cnt in read_requests() if is_pending(rows.get(rid), ep, cnt, read_json(rid).get("seen"))]
+        fresh = {rid for rid, q, cnt in pending if rid not in rows}
+        for k, (rid, q, cnt) in enumerate(pending):  # show every queued request to the game at once
+            if rid not in rows or rows[rid][1] != "queued":
+                set_state(rows, rid, "queued", q, "waiting in line", "download", 0, 12 * (k + 1))
         if not pending:
             return done
-        rid, q = pending[0]
+        rid, q, cnt = pending[0]
+        attempt = 0 if rid in fresh else max(0, cnt - 1)    # asked again = a fresh attempt with a widened lyrics search
         prog = Progress(rows, rid, q, "starting")
         prog.update("download", 0.0, force=True)
         try:
-            folder, info = build_song(q, OUT_DIR, prog=prog)
+            folder, info = build_song(q, qd, prog=prog, attempt=attempt)
             txt = next(folder.glob("*.txt"))
-            set_state(rows, rid, "ready", q, str(txt), "done", 100, 0, artist=info["artist"], title=info["title"])
+            set_state(rows, rid, "ready", q, str(txt), "done", 100, 0, artist=info["artist"], title=info["title"], seen=cnt)
             with open(UPGRADE, "a", encoding="utf-8") as f:
                 f.write(f"{info['artist']}\t{info['title']}\tyt\t\n")
             with open(OD / "timings.jsonl", "a") as f:
@@ -684,8 +838,12 @@ def process_pending():
             print(f"READY {folder.name} {info['timings']}", flush=True)
             record_event(rid, "ready", f"{info['artist']} - {info['title']}")
             notify("Ready to sing", f"{info['artist']} - {info['title']}")
+        except AlreadyBuilt as e:                    # success: show it as ready, the game jumps to it
+            set_state(rows, rid, "ready", q, str(e.txt), "done", 100, 0, seen=cnt)
+            print(f"READY (already built) {e.txt.parent.name}", flush=True)
+            record_event(rid, "ready", e.txt.parent.name.removesuffix(" (quick)"))
         except Exception as e:
-            set_state(rows, rid, "failed", q, str(e), prog.step, prog.pct, 0)
+            set_state(rows, rid, "failed", q, str(e), prog.step, prog.pct, 0, seen=cnt)
             print(f"FAILED {q}: {e}", flush=True)
             record_event(rid, "failed", q)
             notify("Could not get a song", f"{q}: {friendly_reason(e)}")
