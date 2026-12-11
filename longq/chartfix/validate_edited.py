@@ -21,6 +21,7 @@ def check(p):
         if not LINE.match(l): bad.append("line %d: %r" % (i + 1, l[:40])); break
     return bad
 if __name__ == "__main__":
+    if not songs_ok(): sys.exit("songs folder dangling (SSD missing)")
     n = badn = 0
     for b in sorted(BK.rglob("*.txt")):
         rel = b.relative_to(BK); p = SONGS / rel

@@ -10,6 +10,7 @@ SONGS = H / 'Library/Application Support/UltraStarDeluxe2026.2.0/songs'
 VPY = H / '.local/share/usdx_ai/UltraSinger/.venv/bin/python'
 MAX_SONGS, MAX_GB = 400, 25.0
 cmd = ['taskpolicy', '-c', 'background', 'arch', '-arm64', str(VPY), str(G / 'bin/ai_queue.py'), str(Q)]
+def songs_ok(): return not (SONGS.is_symlink() and not SONGS.exists())
 def running(): return subprocess.run(['pgrep', '-f', 'ai_queue.py.*queue_request_library1210'], capture_output=True).stdout.split()
 
 def built():
@@ -38,7 +39,7 @@ def capped():
 
 if __name__ == '__main__':
     for npass in range(1, 40):
-        while STOP.exists() or running(): time.sleep(60)
+        while STOP.exists() or running() or not songs_ok(): time.sleep(60)   # dangling SSD symlink: wait, never build into an internal fallback
         if capped(): STOP.write_text('library-1211 cap'); break
         print('pass', npass, time.strftime('%T'), flush=True)
         ps = [subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) for _ in range(2)]

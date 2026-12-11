@@ -40,6 +40,13 @@ PRIO = AI / "growth/work/priority"
 DATA = Path(os.environ.get("USDX_DATA", HOME / "Library/Application Support/UltraStarDeluxe2026.2.0"))
 SONGS = DATA / "songs"
 OUT_DIR = SONGS / "_QUICK_LYRICS"
+
+
+def songs_ready(p=None):
+    """False when the songs folder is a symlink whose target is missing (SSD unplugged): writers skip and log, never create an
+    internal fallback folder (coordinator 2026-12-11: the SSD is the only copy)."""
+    p = Path(p) if p else SONGS
+    return not (p.is_symlink() and not p.exists())
 VPY = AI / "UltraSinger/.venv/bin/python"
 YTPKG = AI / "audit1115/ytdlp_pkg"
 BPM = 300.0                      # sec per beat = 15 / BPM = 0.05 s
@@ -646,6 +653,8 @@ def is_pending(row, req_epoch):
 
 
 def process_pending():
+    if not songs_ready():
+        print("songs folder is a dangling symlink (SSD missing): skipping, requests stay queued"); return 0
     OD.mkdir(parents=True, exist_ok=True)
     lock = open(OD / ".lock", "w")
     try:

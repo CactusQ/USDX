@@ -160,6 +160,7 @@ def run(rel, apply):
 
 if __name__ == "__main__":
     ap = "--apply" in sys.argv
+    if not songs_ok(): sys.exit("songs folder dangling (SSD missing)")
     if ap and subprocess.run(["pgrep", "-x", "ultrastardx"], capture_output=True).stdout.strip(): sys.exit("game running")
     rels = [l.strip() for l in open(sys.argv[sys.argv.index("--rels") + 1]) if l.strip()] if "--rels" in sys.argv else json.load(open(HERE / "sync_fix_lists.json"))["flagged"]
     rels = [x[0] if isinstance(x, list) else x for x in rels]

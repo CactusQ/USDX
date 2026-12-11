@@ -9,6 +9,11 @@ LRC = "\n".join(f"[00:{10 + 4 * i:02d}.00] Line number {i} goes here" for i in r
 
 
 class T(unittest.TestCase):
+    def test_songs_ready_dangling_symlink(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp()); (d / "real").mkdir(); os.symlink(d / "real", d / "ok"); os.symlink(d / "gone", d / "bad")
+        self.assertTrue(od.songs_ready(d / "real")); self.assertTrue(od.songs_ready(d / "ok")); self.assertFalse(od.songs_ready(d / "bad"))
+
     def test_parse_skips_blank_and_symbol_lines(self):
         self.assertEqual(len(od.parse_lrc(LRC)), 8)
 

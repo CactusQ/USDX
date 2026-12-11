@@ -34,4 +34,13 @@ class T(unittest.TestCase):
         finally:
             usdb.search, usdb.login, step2_match.pick = o
 
+class D(unittest.TestCase):
+    def test_dangling_symlink_guard(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp()); os.symlink(d / "gone", d / "songs")
+        old = q.LIVE
+        try:
+            q.LIVE = str(d / "songs"); self.assertTrue(q.dangling_songs())
+            os.unlink(d / "songs"); os.mkdir(d / "songs"); self.assertFalse(q.dangling_songs())
+        finally: q.LIVE = old
 if __name__ == "__main__": unittest.main()

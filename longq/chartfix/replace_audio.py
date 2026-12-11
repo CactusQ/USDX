@@ -81,6 +81,7 @@ def run(rel, vid, apply, min_agree):
     return r
 
 if __name__ == "__main__":
+    if not songs_ok(): sys.exit("songs folder dangling (SSD missing)")
     rel, vid = sys.argv[1], sys.argv[2]; mina = float(sys.argv[sys.argv.index("--min-agree") + 1]) if "--min-agree" in sys.argv else 0.55
     try: r = run(rel, vid, "--apply" in sys.argv, mina)
     except Exception as e: r = dict(rel=rel, vid=vid, status="ERR " + repr(e)[:200])

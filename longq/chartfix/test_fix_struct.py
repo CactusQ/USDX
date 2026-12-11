@@ -18,4 +18,13 @@ class T(unittest.TestCase):
         o, c = fx(": 10 4 5 ~~\nE\n"); self.assertIn(": 10 4 5 ~\n", o)
     def test_distinct_notes_untouched(self):
         b = ": 10 4 5 la\n: 14 4 6 la\nE\n"; self.assertEqual(fx(b)[0], H + b)
+class G(unittest.TestCase):
+    def test_dangling_songs_symlink_skips(self):
+        import common, tempfile, os
+        d = tempfile.mkdtemp(); old = common.SONGS
+        try:
+            common.SONGS = __import__("pathlib").Path(d) / "songs"; os.symlink(d + "/gone", common.SONGS)
+            self.assertFalse(common.songs_ok()); self.assertEqual(list(common.charts()), [])
+            os.unlink(common.SONGS); os.mkdir(common.SONGS); self.assertTrue(common.songs_ok())
+        finally: common.SONGS = old
 if __name__ == "__main__": unittest.main()

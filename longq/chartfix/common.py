@@ -14,7 +14,11 @@ def read(p):
         try: enc = "cp1252"; txt = raw.decode(enc)
         except UnicodeDecodeError: enc = "latin-1"; txt = raw.decode(enc)
     return txt, enc
+def songs_ok():
+    """False when SONGS is a symlink whose target is missing (SSD unplugged): every writer skips, never makes an internal fallback folder."""
+    return not (SONGS.is_symlink() and not SONGS.exists())
 def charts():
+    if not songs_ok(): print("songs folder is a dangling symlink (SSD missing): skipping", flush=True); return
     for p in sorted(SONGS.rglob("*.txt")):
         if p.name.startswith("._"): continue
         yield p

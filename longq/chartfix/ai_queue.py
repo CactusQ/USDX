@@ -390,11 +390,18 @@ def error_runs_24h(artist, title):
     return n
 
 
+def dangling_songs():
+    """coordinator 2026-12-11: songs live on the SSD; a symlink with a missing target means unplugged. Never build into an internal fallback."""
+    p = Path(LIVE); return p.is_symlink() and not p.exists()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("queue"); ap.add_argument("--limit", type=int, default=10**9)
     ap.add_argument("--dry-run", action="store_true"); ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
+    if dangling_songs():
+        print("songs folder is a dangling symlink (SSD missing): not building", flush=True); return
     WORK.mkdir(parents=True, exist_ok=True)
     rows = []
     for l in Path(a.queue).read_text(encoding="utf-8").splitlines():
@@ -414,6 +421,7 @@ def main():
         sh_ = os.environ.get("AIQ_STOP_HOUR")  # night-only extra workers: stop claiming new songs at this local hour
         if sh_ and time.localtime().tm_hour == int(sh_): print("stop hour reached", flush=True); break
         if (WORK / "STOP").exists(): print("STOP file", flush=True); break
+        if dangling_songs(): print("songs folder dangling (SSD missing): stop", flush=True); break
         # parallel workers on one TSV (operator 2026-11-09: throughput): a song is claimed with an O_EXCL lock
         # holding the worker pid; a lock whose pid is dead is stale and taken over
         sd_ = WORK / slug(artist, title); sd_.mkdir(parents=True, exist_ok=True); lk = sd_ / ".claim"
