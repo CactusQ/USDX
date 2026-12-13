@@ -5,6 +5,7 @@ length check (chart end <= audio + 2 s). Prints OK/BAD/MISSING per song; exit 1 
 import sys, re, json, subprocess
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); import validate_edited as V, usdx_songs_dir as U
+sys.path.append(str(Path.home() / "Desktop/COD/scripts")); import usdx_originals as OG  # #16221
 def norm(s): return re.sub(r"[^a-z0-9]", "", s.lower())
 def audio_len(p):
     try: return float(subprocess.run(["ffprobe", "-v", "0", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)], capture_output=True, text=True, timeout=20).stdout.strip())
@@ -19,7 +20,9 @@ def main(qs):
     for q in qs:
         for l in Path(q).read_text().splitlines():
             if l.count("\t") < 1: continue
-            a, t = l.split("\t")[:2]; ka, kt = norm(a)[:5], norm(t.split("(")[0])[:14]
+            a, t = l.split("\t")[:2]
+            if OG.problem(a, t): print(f"BAD {OG.problem(a, t)}  {a} - {t}"); bad += 1; continue
+            ka, kt = norm(a)[:5], norm(t.split("(")[0])[:14]
             hits = [d for d in dirs if kt in norm(d.name) and ka in norm(d.name) and "_QUICK" not in str(d)]
             if not hits: print(f"MISSING {a} - {t}"); continue
             for d in hits:
